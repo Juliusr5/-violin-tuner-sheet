@@ -230,10 +230,36 @@
         <button class="icon-btn" id="viewer-share" aria-label="Bagikan">⇪</button>
       </div>
     </div>
-    <div class="viewer-pages" id="viewer-pages"></div>
+    <div class="viewer-stage" id="viewer-pages"></div>
+
+    <div class="vmetro" id="vmetro" hidden>
+      <div class="vmetro-row">
+        <button class="btn primary vm-play" id="vm-toggle">▶</button>
+        <button class="round-btn sm" id="vm-down" aria-label="Kurangi tempo">−</button>
+        <div class="vm-bpm"><b id="vm-bpm">90</b><span>BPM</span></div>
+        <button class="round-btn sm" id="vm-up" aria-label="Tambah tempo">+</button>
+        <button class="btn vm-tap" id="vm-tap">Tap</button>
+      </div>
+      <input type="range" id="vm-slider" min="30" max="240" value="90" aria-label="Tempo">
+      <div class="vmetro-row">
+        <label>Birama
+          <select id="vm-beats"></select>
+        </label>
+        <label>Ketukan
+          <select id="vm-sub"></select>
+        </label>
+        <label>Suara
+          <select id="vm-sound"></select>
+        </label>
+      </div>
+      <div class="beats sm" id="vm-dots" aria-hidden="true"></div>
+    </div>
+
     <div class="viewer-foot">
+      <button class="icon-btn" id="page-prev" aria-label="Halaman sebelumnya">‹</button>
       <span id="page-indicator"></span>
-      <button class="chip" id="viewer-metro">♩ <span id="viewer-metro-label">Metronom</span></button>
+      <button class="icon-btn" id="page-next" aria-label="Halaman berikutnya">›</button>
+      <button class="chip" id="viewer-metro"><i class="pulse" id="vm-pulse"></i>♩ <span id="viewer-metro-label">Metronom</span></button>
     </div>
   </div>
 

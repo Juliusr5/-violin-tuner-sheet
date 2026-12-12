@@ -3,19 +3,67 @@
 let ctx = null;
 
 export function getAudioContext() {
-  if (!ctx) {
+  if (!ctx || ctx.state === 'closed') {
     const AC = window.AudioContext || window.webkitAudioContext;
     ctx = new AC({ latencyHint: 'interactive' });
   }
-  if (ctx.state === 'suspended') ctx.resume();
+  // iOS can leave the context 'suspended' or 'interrupted' (after the file picker,
+  // a phone call, switching apps…) — resume whenever it is not running.
+  if (ctx.state !== 'running') ctx.resume().catch(() => {});
   return ctx;
 }
 
 // iOS 17+: let Web Audio play even when the ring/silent switch is on.
+let sessionType = null;
 export function setAudioSession(type) {
+  sessionType = type;
   try {
     if (navigator.audioSession) navigator.audioSession.type = type;
   } catch { /* not supported */ }
+}
+
+// A looping, silent <audio> element moves iOS into the "playback" audio category,
+// so Web Audio is audible even with the silent switch on (older iOS versions).
+let silentEl = null;
+let silentHolds = 0;
+function silentWavUrl() {
+  const rate = 8000, n = rate / 2;               // 0.5 s of silence, 8-bit mono
+  const buf = new ArrayBuffer(44 + n), v = new DataView(buf);
+  const w = (o, str) => [...str].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  w(0, 'RIFF'); v.setUint32(4, 36 + n, true); w(8, 'WAVE'); w(12, 'fmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true);
+  w(36, 'data'); v.setUint32(40, n, true);
+  new Uint8Array(buf, 44).fill(128);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+
+/** Call from a tap/click handler before making sound. Returns a release function. */
+export function unlockAudio() {
+  // keep the microphone working if the tuner is listening
+  if (sessionType !== 'play-and-record') setAudioSession('playback');
+  const ac = getAudioContext();
+  try { // a 1-sample buffer started inside the gesture fully unlocks iOS
+    const src = ac.createBufferSource();
+    src.buffer = ac.createBuffer(1, 1, 22050);
+    src.connect(ac.destination);
+    src.start(0);
+  } catch {}
+  if (!silentEl) {
+    silentEl = document.createElement('audio');
+    silentEl.src = silentWavUrl();
+    silentEl.loop = true;
+    silentEl.setAttribute('playsinline', '');
+    silentEl.setAttribute('x-webkit-airplay', 'deny');
+  }
+  silentHolds++;
+  silentEl.play().catch(() => {});
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--silentHolds <= 0) { silentHolds = 0; silentEl.pause(); }
+  };
 }
 
 export const NOTE_SHARP = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -41,6 +89,8 @@ export const isAccidental = (midi) => [1, 3, 6, 8, 10].includes(((midi % 12) + 1
 
 // Play a violin-ish reference tone (a few harmonics + soft envelope).
 export function playTone(freq, duration = 1.6, volume = 0.25) {
+  const release = unlockAudio();
+  setTimeout(release, duration * 1000 + 300);
   const ac = getAudioContext();
   const t = ac.currentTime + 0.02;
   const master = ac.createGain();

@@ -1,4 +1,4 @@
-import { freqToMidi, midiToFreq, noteName, playTone, getAudioContext } from './audio.js';
+import { freqToMidi, midiToFreq, noteName, playTone } from './audio.js';
 import { Tuner } from './tuner.js';
 import { Metronome, TapTempo, tempoName } from './metronome.js';
 import { Fingerboard } from './fingerboard.js';
@@ -179,30 +179,66 @@ $('#ref-tone').addEventListener('click', () => {
 // =====================================================================
 // METRONOME
 // =====================================================================
-const dots = $('#beat-dots');
+// The metronome has two control panels (its own tab and the sheet viewer) that stay in sync.
+// copy option lists from the main tab into the viewer panel
+$('#vm-beats').innerHTML = $('#beats-per-bar').innerHTML;
+$('#vm-sub').innerHTML = $('#subdivision').innerHTML;
+$('#vm-sound').innerHTML = $('#click-sound').innerHTML;
+
 function buildDots() {
-  dots.innerHTML = '';
-  for (let i = 0; i < metro.beatsPerBar; i++) {
-    const d = document.createElement('div');
-    d.className = 'beat' + (i === 0 && metro.beatsPerBar > 1 ? ' accent' : '');
-    dots.appendChild(d);
+  for (const box of [$('#beat-dots'), $('#vm-dots')]) {
+    box.innerHTML = '';
+    for (let i = 0; i < metro.beatsPerBar; i++) {
+      const d = document.createElement('div');
+      d.className = 'beat' + (i === 0 && metro.beatsPerBar > 1 ? ' accent' : '');
+      box.appendChild(d);
+    }
   }
 }
 const metro = new Metronome((b) => {
-  const all = dots.children;
-  if (!b) { [...all].forEach((d) => d.classList.remove('on')); return; }
+  const boxes = [$('#beat-dots').children, $('#vm-dots').children];
+  const pulse = $('#vm-pulse');
+  if (!b) {
+    boxes.forEach((all) => [...all].forEach((d) => d.classList.remove('on')));
+    pulse.classList.remove('on', 'accent');
+    return;
+  }
   if (b.sub !== 0) return;
-  [...all].forEach((d, i) => d.classList.toggle('on', i === b.beat));
-  setTimeout(() => all[b.beat]?.classList.remove('on'), Math.min(120, 30000 / metro.bpm));
+  const off = Math.min(120, 30000 / metro.bpm);
+  boxes.forEach((all) => {
+    [...all].forEach((d, i) => d.classList.toggle('on', i === b.beat));
+    setTimeout(() => all[b.beat]?.classList.remove('on'), off);
+  });
+  pulse.classList.add('on');
+  pulse.classList.toggle('accent', b.beat === 0 && metro.beatsPerBar > 1);
+  setTimeout(() => pulse.classList.remove('on'), off);
 });
 
-function setBpm(v) {
-  metro.bpm = settings.bpm = Math.max(30, Math.min(240, Math.round(v))); save();
+function syncMetroUI() {
   $('#bpm-val').textContent = metro.bpm;
   $('#tempo-name').textContent = tempoName(metro.bpm);
   $('#bpm-slider').value = metro.bpm;
-  $('#viewer-metro-label').textContent = metro.running ? metro.bpm + ' BPM' : 'Metronom';
+  $('#vm-bpm').textContent = metro.bpm;
+  $('#vm-slider').value = metro.bpm;
+  $('#beats-per-bar').value = $('#vm-beats').value = metro.beatsPerBar;
+  $('#subdivision').value = $('#vm-sub').value = metro.subdivision;
+  $('#click-sound').value = $('#vm-sound').value = metro.sound;
+  $('#metro-toggle').textContent = metro.running ? '⏹ Berhenti' : '▶ Mulai';
+  $('#vm-toggle').textContent = metro.running ? '⏹' : '▶';
+  $('#viewer-metro').classList.toggle('on', metro.running);
+  $('#viewer-metro-label').textContent = metro.bpm + ' BPM';
 }
+
+function setBpm(v) {
+  metro.bpm = settings.bpm = Math.max(30, Math.min(240, Math.round(v))); save();
+  syncMetroUI();
+}
+function setBeats(v) {
+  metro.beatsPerBar = settings.beats = +v; metro.beat %= metro.beatsPerBar; save();
+  buildDots(); syncMetroUI();
+}
+function setSub(v) { metro.subdivision = settings.sub = +v; metro.sub = 0; save(); syncMetroUI(); }
+function setSound(v) { metro.sound = settings.sound = v; save(); syncMetroUI(); }
 
 // press-and-hold to change quickly
 function holdRepeat(btn, fn) {
@@ -217,34 +253,42 @@ function holdRepeat(btn, fn) {
 }
 holdRepeat($('#bpm-down'), () => setBpm(metro.bpm - 1));
 holdRepeat($('#bpm-up'), () => setBpm(metro.bpm + 1));
+holdRepeat($('#vm-down'), () => setBpm(metro.bpm - 1));
+holdRepeat($('#vm-up'), () => setBpm(metro.bpm + 1));
 $('#bpm-slider').addEventListener('input', (e) => setBpm(+e.target.value));
+$('#vm-slider').addEventListener('input', (e) => setBpm(+e.target.value));
 
-$('#beats-per-bar').addEventListener('change', (e) => { metro.beatsPerBar = settings.beats = +e.target.value; metro.beat %= metro.beatsPerBar; save(); buildDots(); });
-$('#subdivision').addEventListener('change', (e) => { metro.subdivision = settings.sub = +e.target.value; metro.sub = 0; save(); });
-$('#click-sound').addEventListener('change', (e) => { metro.sound = settings.sound = e.target.value; save(); });
+$('#beats-per-bar').addEventListener('change', (e) => setBeats(e.target.value));
+$('#vm-beats').addEventListener('change', (e) => setBeats(e.target.value));
+$('#subdivision').addEventListener('change', (e) => setSub(e.target.value));
+$('#vm-sub').addEventListener('change', (e) => setSub(e.target.value));
+$('#click-sound').addEventListener('change', (e) => setSound(e.target.value));
+$('#vm-sound').addEventListener('change', (e) => setSound(e.target.value));
 $('#metro-vol').addEventListener('input', (e) => { settings.vol = +e.target.value; metro.volume = settings.vol / 100; save(); });
 
 function toggleMetro() {
-  getAudioContext();
-  const on = metro.toggle();
-  $('#metro-toggle').textContent = on ? '⏹ Berhenti' : '▶ Mulai';
-  $('#viewer-metro').classList.toggle('on', on);
-  setBpm(metro.bpm);
+  metro.toggle();
+  syncMetroUI();
   updateWakeLock();
 }
 $('#metro-toggle').addEventListener('click', toggleMetro);
-$('#viewer-metro').addEventListener('click', toggleMetro);
-
-const tap = new TapTempo();
-$('#tap-tempo').addEventListener('click', () => {
-  const bpm = tap.tap();
-  if (bpm) setBpm(bpm);
+$('#vm-toggle').addEventListener('click', toggleMetro);
+// in the sheet viewer the chip opens/closes the metronome panel
+$('#viewer-metro').addEventListener('click', () => {
+  const panel = $('#vmetro');
+  panel.hidden = !panel.hidden;
+  requestAnimationFrame(() => viewer.doc && viewer.show(viewer.page, 0)); // refit page to new height
 });
 
+const tap = new TapTempo();
+const onTap = () => { const bpm = tap.tap(); if (bpm) setBpm(bpm); };
+$('#tap-tempo').addEventListener('click', onTap);
+$('#vm-tap').addEventListener('click', onTap);
+
 // restore
-$('#beats-per-bar').value = metro.beatsPerBar = settings.beats;
-$('#subdivision').value = metro.subdivision = settings.sub;
-$('#click-sound').value = metro.sound = settings.sound;
+metro.beatsPerBar = settings.beats;
+metro.subdivision = settings.sub;
+metro.sound = settings.sound;
 $('#metro-vol').value = settings.vol; metro.volume = settings.vol / 100;
 buildDots();
 setBpm(settings.bpm);
@@ -366,13 +410,21 @@ $('#pdf-input').addEventListener('change', async (e) => {
 // ---------- viewer ----------
 let currentSheet = null;
 let saveTimer = null;
-const viewer = new PdfViewer($('#viewer-pages'), (page, total) => {
-  $('#page-indicator').textContent = `Halaman ${page} / ${total}`;
+const viewer = new PdfViewer($('#viewer-pages'), (page, total, shown) => {
+  const last = page + shown - 1;
+  $('#page-indicator').textContent = (shown > 1 && last !== page ? `${page}–${last}` : page) + ' / ' + total;
+  $('#page-prev').disabled = page <= 1;
+  $('#page-next').disabled = last >= total;
   if (currentSheet) {
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => lib.updateSheet(currentSheet.id, { lastPage: page }), 600);
   }
 });
+// tap in the middle of the page = full-screen (hide the bars); tap again to bring them back
+viewer.onCenterTap = () => {
+  $('#viewer').classList.toggle('immersive');
+  requestAnimationFrame(() => viewer.show(viewer.page, 0));
+};
 
 async function openSheet(id) {
   const sheet = await lib.getSheet(id);
@@ -380,12 +432,17 @@ async function openSheet(id) {
   currentSheet = sheet;
   $('#viewer-title').textContent = sheet.name;
   $('#page-indicator').textContent = 'Memuat…';
+  $('#viewer').classList.remove('immersive');
   $('#viewer').hidden = false;
   document.body.style.overflow = 'hidden';
   updateWakeLock();
   try {
-    await viewer.open(sheet.data, { page: sheet.lastPage || 1, zoom: sheet.zoom || 1 });
+    await viewer.open(sheet.data, { page: sheet.lastPage || 1 });
     lib.updateSheet(id, { opened: Date.now() });
+    if (!localStorage.getItem('alung-viewer-tip')) {
+      toast('Geser atau ketuk pinggir kanan/kiri untuk ganti halaman', 3500);
+      localStorage.setItem('alung-viewer-tip', '1');
+    }
   } catch (e) {
     console.error(e);
     toast('PDF tidak bisa dibuka');
@@ -402,8 +459,10 @@ function closeViewer() {
   refreshList();
 }
 $('#viewer-close').addEventListener('click', closeViewer);
-$('#zoom-in').addEventListener('click', () => { const z = viewer.setZoom(viewer.zoom * 1.25); currentSheet && lib.updateSheet(currentSheet.id, { zoom: z }); });
-$('#zoom-out').addEventListener('click', () => { const z = viewer.setZoom(viewer.zoom / 1.25); currentSheet && lib.updateSheet(currentSheet.id, { zoom: z }); });
+$('#page-prev').addEventListener('click', () => viewer.prev());
+$('#page-next').addEventListener('click', () => viewer.next());
+$('#zoom-in').addEventListener('click', () => viewer.setZoom(viewer.zoom * 1.4));
+$('#zoom-out').addEventListener('click', () => viewer.setZoom(viewer.zoom / 1.4));
 $('#viewer-share').addEventListener('click', async () => {
   if (!currentSheet) return;
   const file = new File([currentSheet.data], currentSheet.name + '.pdf', { type: 'application/pdf' });

@@ -1,5 +1,5 @@
 // Sample-accurate metronome using the Web Audio "look-ahead" scheduling pattern.
-import { getAudioContext, setAudioSession } from './audio.js';
+import { getAudioContext, unlockAudio } from './audio.js';
 
 const LOOKAHEAD_MS = 25;
 const SCHEDULE_AHEAD = 0.12;
@@ -18,7 +18,7 @@ export class Metronome {
 
   start() {
     if (this.running) return;
-    setAudioSession('playback');
+    this.release = unlockAudio();
     const ac = getAudioContext();
     this.running = true;
     this.beat = 0;
@@ -30,6 +30,7 @@ export class Metronome {
 
   stop() {
     this.running = false;
+    this.release?.();
     clearInterval(this.timer);
     cancelAnimationFrame(this.raf);
     this.queue = [];
