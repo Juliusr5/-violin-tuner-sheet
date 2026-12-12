@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="bg" cx=".5" cy=".35" r=".8"><stop offset="0" stop-color="#3a2a1e"/><stop offset="1" stop-color="#140f0b"/></radialGradient>
+    <linearGradient id="wood" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#e3a35a"/><stop offset=".6" stop-color="#b2622a"/><stop offset="1" stop-color="#7a3d17"/></linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#bg)"/>
+  <g transform="translate(-36 -22) rotate(-28 256 256)">
+    <!-- scroll + neck -->
+    <rect x="244" y="62" width="24" height="150" rx="8" fill="#2a1d14"/>
+    <circle cx="256" cy="60" r="22" fill="#7a3d17"/>
+    <circle cx="256" cy="60" r="10" fill="#2a1d14"/>
+    <!-- body -->
+    <path fill="url(#wood)" d="M256 190
+      C 205 190 176 205 178 245 C 180 272 200 282 214 290
+      C 200 300 190 306 190 318
+      C 190 330 204 338 206 348
+      C 176 360 160 384 164 418 C 170 462 214 474 256 474
+      C 298 474 342 462 348 418 C 352 384 336 360 306 348
+      C 308 338 322 330 322 318 C 322 306 312 300 298 290
+      C 312 282 332 272 334 245 C 336 205 307 190 256 190 Z"/>
+    <!-- fingerboard -->
+    <path d="M246 150 L266 150 L272 360 L240 360 Z" fill="#1d1510"/>
+    <!-- f-holes -->
+    <path d="M212 330 c 10 -8 -6 -30 6 -44 M300 330 c -10 -8 6 -30 -6 -44" stroke="#2a1d14" stroke-width="6" fill="none" stroke-linecap="round"/>
+    <!-- bridge -->
+    <rect x="228" y="372" width="56" height="9" rx="3" fill="#f1dfc4"/>
+    <!-- tailpiece -->
+    <path d="M244 392 L268 392 L274 456 L238 456 Z" fill="#1d1510"/>
+    <!-- strings -->
+    <g stroke="#f4ece4" stroke-width="2" opacity=".9">
+      <line x1="249" y1="80" x2="246" y2="400"/><line x1="254" y1="80" x2="253" y2="400"/>
+      <line x1="258" y1="80" x2="259" y2="400"/><line x1="263" y1="80" x2="266" y2="400"/>
+    </g>
+  </g>
+</svg>

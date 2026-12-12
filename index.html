@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#16120f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Alung Violin">
+  <title>Alung Violin</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <main id="views">
+    <!-- ===================== TUNER ===================== -->
+    <section class="view active" id="view-tuner" aria-labelledby="t-tuner">
+      <header class="view-head">
+        <div><div class="brand">Alung Violin</div><h1 id="t-tuner">Tuner</h1></div>
+        <div class="ref-a" aria-label="Frekuensi referensi A4">
+          <button class="icon-btn" id="a4-down" aria-label="Turunkan A4">−</button>
+          <span>A4 = <b id="a4-val">440</b> Hz</span>
+          <button class="icon-btn" id="a4-up" aria-label="Naikkan A4">+</button>
+        </div>
+      </header>
+
+      <div class="string-select" role="radiogroup" aria-label="Pilih senar">
+        <button data-target="auto" class="seg active" role="radio" aria-checked="true">Auto</button>
+        <button data-target="55" class="seg" role="radio" aria-checked="false">G</button>
+        <button data-target="62" class="seg" role="radio" aria-checked="false">D</button>
+        <button data-target="69" class="seg" role="radio" aria-checked="false">A</button>
+        <button data-target="76" class="seg" role="radio" aria-checked="false">E</button>
+        <button data-target="chromatic" class="seg" role="radio" aria-checked="false">Kromatik</button>
+      </div>
+
+      <div class="gauge-wrap">
+        <svg class="gauge" viewBox="0 0 300 175" aria-hidden="true">
+          <defs>
+            <linearGradient id="arcGrad" x1="0" x2="1" y1="0" y2="0">
+              <stop offset="0" stop-color="#d9534f"/>
+              <stop offset=".38" stop-color="#e8a33d"/>
+              <stop offset=".5" stop-color="#4cc38a"/>
+              <stop offset=".62" stop-color="#e8a33d"/>
+              <stop offset="1" stop-color="#d9534f"/>
+            </linearGradient>
+          </defs>
+          <path d="M 30 160 A 120 120 0 0 1 270 160" fill="none" stroke="url(#arcGrad)" stroke-width="8" stroke-linecap="round" opacity=".85"/>
+          <g id="gauge-ticks"></g>
+          <g id="needle" style="transform-origin:150px 160px">
+            <line x1="150" y1="160" x2="150" y2="48" stroke="currentColor" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="150" cy="160" r="7" fill="currentColor"/>
+          </g>
+        </svg>
+        <div class="gauge-labels"><span>♭</span><span>−50</span><span>0</span><span>+50</span><span>♯</span></div>
+      </div>
+
+      <div class="readout" id="readout">
+        <div class="note" id="note-name">–</div>
+        <div class="cents" id="cents">Tekan “Mulai” lalu gesek senar</div>
+        <div class="freq" id="freq">&nbsp;</div>
+      </div>
+
+      <div class="hint" id="tune-hint">&nbsp;</div>
+
+      <div class="actions">
+        <button class="btn primary" id="tuner-toggle">🎤 Mulai</button>
+        <button class="btn" id="ref-tone" title="Putar nada referensi senar yang dipilih">🔊 Nada Referensi</button>
+      </div>
+      <p class="small muted" id="tuner-status"></p>
+    </section>
+
+    <!-- ===================== METRONOME ===================== -->
+    <section class="view" id="view-metro" aria-labelledby="t-metro">
+      <header class="view-head"><h1 id="t-metro">Metronom</h1></header>
+
+      <div class="beats" id="beat-dots" aria-hidden="true"></div>
+
+      <div class="bpm-box">
+        <button class="round-btn" id="bpm-down" aria-label="Kurangi tempo">−</button>
+        <div class="bpm-display">
+          <div class="bpm" id="bpm-val">90</div>
+          <div class="tempo-name" id="tempo-name">Andante</div>
+        </div>
+        <button class="round-btn" id="bpm-up" aria-label="Tambah tempo">+</button>
+      </div>
+      <input type="range" id="bpm-slider" min="30" max="240" value="90" aria-label="Tempo (BPM)">
+
+      <div class="metro-grid">
+        <label>Birama
+          <select id="beats-per-bar">
+            <option value="1">1 (tanpa aksen)</option>
+            <option value="2">2/4</option>
+            <option value="3">3/4</option>
+            <option value="4" selected>4/4</option>
+            <option value="5">5/4</option>
+            <option value="6">6/8</option>
+            <option value="7">7/8</option>
+            <option value="9">9/8</option>
+            <option value="12">12/8</option>
+          </select>
+        </label>
+        <label>Subdivisi
+          <select id="subdivision">
+            <option value="1" selected>♩ Ketukan</option>
+            <option value="2">♪♪ Seperdelapan</option>
+            <option value="3">Triol</option>
+            <option value="4">♬ Seperenambelas</option>
+          </select>
+        </label>
+        <label>Suara
+          <select id="click-sound">
+            <option value="click" selected>Klik</option>
+            <option value="wood">Kayu</option>
+            <option value="beep">Bip</option>
+          </select>
+        </label>
+        <label>Volume
+          <input type="range" id="metro-vol" min="0" max="100" value="80">
+        </label>
+      </div>
+
+      <div class="actions">
+        <button class="btn primary" id="metro-toggle">▶ Mulai</button>
+        <button class="btn" id="tap-tempo">👆 Tap Tempo</button>
+      </div>
+      <p class="small muted">Tips iPhone: kalau tidak ada suara, matikan mode senyap (silent switch) atau naikkan volume.</p>
+    </section>
+
+    <!-- ===================== FINGERBOARD ===================== -->
+    <section class="view" id="view-board" aria-labelledby="t-board">
+      <header class="view-head"><h1 id="t-board">Posisi Jari &amp; Not</h1></header>
+
+      <div class="board-controls">
+        <label>Posisi
+          <select id="position-select">
+            <option value="0">Semua not</option>
+            <option value="1" selected>Posisi 1</option>
+            <option value="2">Posisi 2</option>
+            <option value="3">Posisi 3</option>
+            <option value="4">Posisi 4</option>
+            <option value="5">Posisi 5</option>
+            <option value="6">Posisi 6</option>
+            <option value="7">Posisi 7</option>
+          </select>
+        </label>
+        <label>Nama not
+          <select id="naming-select">
+            <option value="letter" selected>C D E (huruf)</option>
+            <option value="solfege">Do Re Mi</option>
+          </select>
+        </label>
+        <label>Tanda
+          <select id="accidental-select">
+            <option value="sharp" selected>♯ (kres)</option>
+            <option value="flat">♭ (mol)</option>
+          </select>
+        </label>
+      </div>
+
+      <div class="board-info" id="board-info" aria-live="polite">
+        <svg id="staff" viewBox="0 0 150 110" aria-hidden="true"></svg>
+        <div>
+          <div class="bi-note" id="bi-note">Ketuk sebuah not</div>
+          <div class="bi-detail small muted" id="bi-detail">untuk melihat dan mendengar nadanya</div>
+        </div>
+      </div>
+
+      <div class="legend small">
+        <span><i class="dot nat"></i> not natural</span>
+        <span><i class="dot acc"></i> kres/mol</span>
+        <span><i class="dot fing">1</i> nomor jari</span>
+      </div>
+
+      <div class="board-scroll">
+        <svg id="fingerboard" aria-label="Papan jari biola"></svg>
+      </div>
+      <p class="small muted" id="position-desc"></p>
+    </section>
+
+    <!-- ===================== LIBRARY ===================== -->
+    <section class="view" id="view-sheets" aria-labelledby="t-sheets">
+      <header class="view-head">
+        <h1 id="t-sheets">Partitur</h1>
+        <label class="btn primary small-btn" for="pdf-input">＋ Upload PDF</label>
+        <input type="file" id="pdf-input" accept="application/pdf,.pdf" multiple hidden>
+      </header>
+      <input type="search" id="sheet-search" placeholder="Cari partitur…" aria-label="Cari partitur">
+      <ul class="sheet-list" id="sheet-list"></ul>
+      <div class="empty" id="sheet-empty">
+        <div class="empty-icon">🎼</div>
+        <p>Belum ada partitur.</p>
+        <p class="small muted">Upload file PDF music sheet biola. File disimpan di perangkat ini, jadi bisa dibuka walau offline.</p>
+      </div>
+      <p class="small muted" id="storage-info"></p>
+    </section>
+  </main>
+
+  <!-- PDF viewer -->
+  <div class="viewer" id="viewer" hidden>
+    <div class="viewer-bar">
+      <button class="icon-btn" id="viewer-close" aria-label="Tutup">✕</button>
+      <div class="viewer-title" id="viewer-title"></div>
+      <div class="viewer-tools">
+        <button class="icon-btn" id="zoom-out" aria-label="Perkecil">−</button>
+        <button class="icon-btn" id="zoom-in" aria-label="Perbesar">+</button>
+        <button class="icon-btn" id="viewer-share" aria-label="Bagikan">⇪</button>
+      </div>
+    </div>
+    <div class="viewer-pages" id="viewer-pages"></div>
+    <div class="viewer-foot">
+      <span id="page-indicator"></span>
+      <button class="chip" id="viewer-metro">♩ <span id="viewer-metro-label">Metronom</span></button>
+    </div>
+  </div>
+
+  <nav class="tabbar" aria-label="Navigasi">
+    <button class="tab active" data-view="view-tuner"><span class="ti">🎻</span><span>Tuner</span></button>
+    <button class="tab" data-view="view-metro"><span class="ti">⏱</span><span>Metronom</span></button>
+    <button class="tab" data-view="view-board"><span class="ti">✋</span><span>Posisi Jari</span></button>
+    <button class="tab" data-view="view-sheets"><span class="ti">🎼</span><span>Partitur</span></button>
+  </nav>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

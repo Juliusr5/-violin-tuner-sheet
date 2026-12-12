@@ -1,1 +1,53 @@
-# -violin-tuner-sheet
+# Alung Violin 🎻
+
+Aplikasi web (PWA) untuk biola yang bisa dipasang di iPhone seperti aplikasi biasa:
+
+- **Tuner** — mendengarkan biola lewat mikrofon iPhone (algoritma YIN), mode Auto (deteksi senar G/D/A/E otomatis), pilih senar manual, atau Kromatik. Referensi A4 bisa diatur (430–450 Hz, mis. 442). Ada tombol nada referensi.
+- **Metronom** — 30–240 BPM, birama 2/4 s.d. 12/8 dengan aksen, subdivisi (seperdelapan, triol, seperenambelas), 3 jenis suara, tap tempo.
+- **Posisi Jari & Not** — papan jari interaktif: semua not di 4 senar (G3–E7), posisi 1–7 dengan nomor jari, nama not huruf (C D E) atau Do Re Mi, kres/mol. Ketuk not untuk mendengar nadanya dan melihatnya di paranada.
+- **Partitur** — upload PDF music sheet, disimpan di perangkat (IndexedDB) sehingga bisa dibuka offline. Ingat halaman terakhir & zoom, bisa ganti nama, hapus, bagikan, dan nyalakan metronom langsung dari layar partitur.
+
+Tidak perlu server/backend — semua berjalan di browser. pdf.js disertakan di `vendor/pdfjs` (lisensi Apache-2.0).
+
+## Pasang di iPhone
+
+1. Aplikasi harus dibuka lewat **https://** (mikrofon tidak bisa dipakai di http biasa). Cara termudah: GitHub Pages (lihat di bawah).
+2. Buka alamatnya di **Safari**.
+3. Ketuk tombol **Bagikan** → **Tambahkan ke Layar Utama** (Add to Home Screen).
+4. Buka **Alung Violin** dari layar utama, ke tab Tuner, tekan **Mulai**, lalu izinkan mikrofon.
+
+Tips:
+- Jika metronom/nada referensi tidak bersuara, matikan mode senyap (silent switch) atau naikkan volume.
+- Partitur tersimpan di perangkat. Kalau aplikasi dihapus dari layar utama, partitur ikut terhapus.
+
+## Hosting dengan GitHub Pages
+
+Workflow `.github/workflows/pages.yml` otomatis mempublikasikan aplikasi setiap ada push ke `main`.
+
+1. Repo → **Settings → Pages** → *Build and deployment* → Source: **GitHub Actions**.
+2. Merge kode ke `main` (atau jalankan workflow secara manual dari tab Actions).
+3. Alamatnya: `https://<username>.github.io/<nama-repo>/`.
+
+Catatan: GitHub Pages untuk repo **private** butuh akun GitHub Pro. Alternatifnya, jadikan repo public, atau seret folder ini ke [Netlify Drop](https://app.netlify.com/drop) / Cloudflare Pages.
+
+## Coba di komputer
+
+```bash
+python3 -m http.server 8000
+# buka http://localhost:8000  (localhost boleh memakai mikrofon)
+```
+
+## Struktur
+
+```
+index.html            tampilan 4 tab
+css/style.css
+js/app.js             penghubung UI
+js/audio.js           AudioContext bersama, nama not, nada referensi
+js/tuner.js           deteksi nada (YIN)
+js/metronome.js       metronom (Web Audio look-ahead scheduler)
+js/fingerboard.js     papan jari, posisi, paranada
+js/library.js         penyimpanan PDF (IndexedDB)
+js/viewer.js          penampil PDF (pdf.js)
+sw.js                 cache offline
+```
