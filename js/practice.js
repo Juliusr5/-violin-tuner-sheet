@@ -1,7 +1,7 @@
 // Practice mode (“Latihan”): plays a lesson in tempo, follows the notes on the sheet,
 // and shows which string / finger / position / bow to use on a horizontal fingerboard.
 // “Mode Tunggu” listens through the microphone and only moves on when you play the right note.
-import { getAudioContext, unlockAudio, midiToFreq, freqToMidi } from './audio.js';
+import { getAudioContext, unlockAudio, resetAudio, midiToFreq, freqToMidi } from './audio.js';
 import { KEYS, keyPositionMap, spellInKey } from './fingerboard.js';
 import { openDoc } from './viewer.js';
 import { Tuner } from './tuner.js';
@@ -295,11 +295,14 @@ export class Practice {
     const m = this.measureAt(this.beat);
     if (this.beat - m.t < 0.05) this.beat = m.t;
     this.playing = true;
-    // count-in: one bar of clicks
+    // count-in: one bar of clicks — never slower than the song's real tempo,
+    // so practising at a low speed doesn't drag out the countdown
     const countBeats = Math.round(m.beats) || 4;
+    this.countSpb = Math.min(this.spb, 60 / this.lesson.tempo);
     const startAt = ac.currentTime + 0.12;
-    for (let i = 0; i < countBeats; i++) this.synth.click(startAt + i * this.spb, i === 0);
-    this.t0 = startAt + countBeats * this.spb;
+    for (let i = 0; i < countBeats; i++) this.synth.click(startAt + i * this.countSpb, i === 0);
+    this.t0 = startAt + countBeats * this.countSpb;
+    this.clock = { ct: ac.currentTime, at: performance.now() };
     this.b0 = this.beat;
     this.schedBeat = this.beat;
     this.counting = true;
@@ -378,9 +381,17 @@ export class Practice {
     if (!this.playing) return;
     this.raf = requestAnimationFrame(this.tick);
     const ac = getAudioContext();
+    // watchdog: the audio clock must move; if it is frozen (iOS after switching apps) start over
+    if (ac.currentTime !== this.clock.ct) this.clock = { ct: ac.currentTime, at: performance.now() };
+    else if (performance.now() - this.clock.at > 800) {
+      this.pause();
+      resetAudio();
+      this.toast('Audio sempat terputus — ketuk ▶ sekali lagi', 3500);
+      return;
+    }
     const count = this.q('#pr-count');
     if (ac.currentTime < this.t0) {
-      const left = Math.ceil((this.t0 - ac.currentTime) / this.spb);
+      const left = Math.ceil((this.t0 - ac.currentTime) / this.countSpb);
       count.hidden = false; count.textContent = left;
       return;
     }
@@ -822,6 +833,12 @@ export class Practice {
       this.saveState();
     }));
     window.addEventListener('resize', () => { if (!this.root.hidden) { this.shownKey = null; this.render(this.beat, true); } });
-    document.addEventListener('visibilitychange', () => { if (document.hidden && !this.root.hidden) { this.pause(); this.stopWait(); this.syncChips(); } });
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden || this.root.hidden) return;
+      this.pause();
+      this.stopWait();
+      this.synth.stopAll();
+      this.syncChips();
+    });
   }
 }

@@ -1,5 +1,5 @@
 // Microphone pitch detection using the YIN algorithm, tuned for violin (G3 196 Hz – ~E7).
-import { getAudioContext, setAudioSession } from './audio.js';
+import { getAudioContext, setAudioSession, reviveAudio } from './audio.js';
 
 const MIN_FREQ = 170;   // a little below G3 (196 Hz) so a flat G string still registers
 const MAX_FREQ = 2800;
@@ -62,6 +62,7 @@ export class Tuner {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('Browser ini tidak mendukung mikrofon. Buka lewat Safari dengan alamat https://');
     }
+    reviveAudio();
     setAudioSession('play-and-record');
     const ac = getAudioContext();
     this.stream = await navigator.mediaDevices.getUserMedia({

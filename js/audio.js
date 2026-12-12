@@ -1,6 +1,18 @@
 // Shared Web Audio context + helpers (one context for the whole app, required by iOS).
 
 let ctx = null;
+let wentBackground = false;
+
+// After switching apps iOS often leaves the context "interrupted" (or "suspended" with a frozen clock)
+// and resume() never comes back. Remember that we went to the background so the next tap can
+// replace the context with a fresh one.
+document.addEventListener('visibilitychange', () => { if (document.hidden) wentBackground = true; });
+
+/** Throw away the current audio context (a fresh one is created on next use). */
+export function resetAudio() {
+  try { ctx?.close(); } catch {}
+  ctx = null;
+}
 
 export function getAudioContext() {
   if (!ctx || ctx.state === 'closed') {
@@ -39,7 +51,14 @@ function silentWavUrl() {
 }
 
 /** Call from a tap/click handler before making sound. Returns a release function. */
+/** Call from a tap: if the context got stuck while the app was in the background, start fresh. */
+export function reviveAudio() {
+  if (ctx && (ctx.state === 'interrupted' || (wentBackground && ctx.state !== 'running'))) resetAudio();
+  wentBackground = false;
+}
+
 export function unlockAudio() {
+  reviveAudio();
   // keep the microphone working if the tuner is listening
   if (sessionType !== 'play-and-record') setAudioSession('playback');
   const ac = getAudioContext();
