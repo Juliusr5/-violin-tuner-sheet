@@ -30,18 +30,19 @@ async function tx(mode, fn) {
 
 const reqP = (r) => new Promise((res, rej) => { r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
 
-export async function addSheet(file, thumb) {
-  const data = await file.arrayBuffer();
+export async function addSheet(file, thumb, extra = {}) {
+  const data = file ? await file.arrayBuffer() : null;
   const sheet = {
     id: (crypto.randomUUID?.() || String(Date.now() + Math.random())),
-    name: file.name.replace(/\.pdf$/i, ''),
-    size: file.size,
+    name: (extra.name || file?.name || 'Lagu').replace(/\.pdf$/i, ''),
+    size: file ? file.size : 0,
     added: Date.now(),
     opened: 0,
     lastPage: 1,
     zoom: 1,
     thumb: thumb || null,
-    data, // ArrayBuffer (more reliable than Blob in older iOS IndexedDB)
+    data, // ArrayBuffer (more reliable than Blob in older iOS IndexedDB); null = lesson only
+    lesson: extra.lesson || null,
   };
   await tx('readwrite', (s) => s.put(sheet));
   return sheet;
@@ -50,7 +51,7 @@ export async function addSheet(file, thumb) {
 export async function listSheets() {
   const all = await tx('readonly', (s) => reqP(s.getAll()));
   // don't keep the big buffers around for the list
-  return all.map(({ data, ...meta }) => meta).sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
+  return all.map(({ data, lesson, ...meta }) => ({ ...meta, hasLesson: !!lesson })).sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
 }
 
 export const getSheet = (id) => tx('readonly', (s) => reqP(s.get(id)));

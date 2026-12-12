@@ -4,6 +4,8 @@ import { Metronome, TapTempo, tempoName } from './metronome.js';
 import { Fingerboard } from './fingerboard.js';
 import * as lib from './library.js';
 import { PdfViewer, makeThumbnail } from './viewer.js';
+import { Practice } from './practice.js';
+import { parseMusicXML } from './musicxml.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -26,7 +28,7 @@ function toast(msg, ms = 2400) {
 // ---------- screen wake lock (keeps screen on while tuning / metronome / reading) ----------
 let wakeLock = null;
 async function updateWakeLock() {
-  const want = tuner.running || metro.running || !$('#viewer').hidden;
+  const want = tuner.running || metro.running || !$('#viewer').hidden || !$('#practice').hidden;
   try {
     if (want && !wakeLock && 'wakeLock' in navigator) {
       wakeLock = await navigator.wakeLock.request('screen');
@@ -358,7 +360,7 @@ function renderList() {
     name.textContent = s.name;
     const meta = document.createElement('div');
     meta.className = 'sheet-meta';
-    meta.textContent = [s.pages ? s.pages + ' hlm' : null, lib.formatBytes(s.size), new Date(s.added).toLocaleDateString('id-ID')].filter(Boolean).join(' · ');
+    meta.textContent = [s.hasLesson ? '🎓 bisa latihan' : null, s.pages ? s.pages + ' hlm' : null, s.size ? lib.formatBytes(s.size) : null, new Date(s.added).toLocaleDateString('id-ID')].filter(Boolean).join(' · ');
     main.append(name, meta);
     main.addEventListener('click', () => openSheet(s.id));
     thumb.addEventListener('click', () => openSheet(s.id));
@@ -375,12 +377,83 @@ function renderList() {
     del.addEventListener('click', async () => {
       if (confirm(`Hapus “${s.name}” dari aplikasi?`)) { await lib.deleteSheet(s.id); toast('Partitur dihapus'); refreshList(); }
     });
-    actions.append(ren, del);
+    const learn = document.createElement('button');
+    if (s.hasLesson) {
+      learn.className = 'icon-btn sheet-learn'; learn.textContent = '🎓 Latihan';
+      learn.addEventListener('click', () => openPractice(s.id));
+    } else {
+      learn.className = 'icon-btn'; learn.textContent = '🎓'; learn.title = 'Tambah data latihan (MusicXML / .alung.json)';
+      learn.addEventListener('click', () => { lessonTarget = s.id; $('#lesson-input').click(); });
+    }
+    actions.append(learn, ren, del);
     li.append(thumb, main, actions);
     list.appendChild(li);
   }
 }
 $('#sheet-search').addEventListener('input', renderList);
+
+// ---------- lesson files (.alung.json bundle / MusicXML) ----------
+let lessonTarget = null;
+const isLessonFile = (f) => /\.(json|alung|musicxml|xml)$/i.test(f.name) || /json|xml/.test(f.type);
+
+function b64ToBytes(b64) {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+
+async function readLesson(f) {
+  const text = await f.text();
+  if (/^\s*[{[]/.test(text)) {
+    const json = JSON.parse(text);
+    if (json.format !== 'alung-lesson' || !json.parts?.violin?.length) throw new Error('bukan file data latihan Alung');
+    return json;
+  }
+  return parseMusicXML(text, f.name.replace(/\.(musicxml|xml)$/i, ''));
+}
+
+async function importLesson(f, targetId) {
+  const lesson = await readLesson(f);
+  const pdfB64 = lesson.pdf;
+  delete lesson.pdf;
+  if (targetId) {
+    await lib.updateSheet(targetId, { lesson });
+    return targetId;
+  }
+  // a bundle with its own PDF → new sheet with both
+  if (pdfB64) {
+    const bytes = b64ToBytes(pdfB64);
+    const name = lesson.title || f.name.replace(/\.(alung\.json|json|alung)$/i, '');
+    const pdfFile = new File([bytes], name + '.pdf', { type: 'application/pdf' });
+    const existing = sheets.find((s) => s.name === name && !s.hasLesson);
+    if (existing) { await lib.updateSheet(existing.id, { lesson }); return existing.id; }
+    const t = await makeThumbnail(bytes.buffer);
+    const sheet = await lib.addSheet(pdfFile, t?.url, { name, lesson });
+    if (t?.pages) await lib.updateSheet(sheet.id, { pages: t.pages });
+    return sheet.id;
+  }
+  // lesson only: attach to a sheet with the same name, or create a lesson-only entry
+  const same = sheets.find((s) => s.name.toLowerCase() === (lesson.title || '').toLowerCase());
+  if (same) { await lib.updateSheet(same.id, { lesson }); return same.id; }
+  const sheet = await lib.addSheet(null, null, { name: lesson.title || f.name, lesson });
+  return sheet.id;
+}
+
+$('#lesson-input').addEventListener('change', async (e) => {
+  const f = e.target.files[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    await importLesson(f, lessonTarget);
+    toast('Data latihan ditambahkan 🎓');
+  } catch (err) {
+    console.error(err);
+    toast('Gagal membaca data latihan: ' + (err.message || err), 4500);
+  }
+  lessonTarget = null;
+  refreshList();
+});
 
 $('#pdf-input').addEventListener('change', async (e) => {
   const files = [...e.target.files];
@@ -388,9 +461,17 @@ $('#pdf-input').addEventListener('change', async (e) => {
   if (!files.length) return;
   lib.requestPersistence();
   let ok = 0;
+  // PDFs first, so a lesson file uploaded together can attach to its PDF
+  files.sort((a, b) => isLessonFile(a) - isLessonFile(b));
   for (const f of files) {
+    if (isLessonFile(f)) {
+      try { await importLesson(f, null); ok++; toast('Data latihan ditambahkan 🎓'); }
+      catch (err) { console.error(err); toast(`${f.name}: ${err.message || err}`, 4500); }
+      sheets = await lib.listSheets();
+      continue;
+    }
     const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-    if (!isPdf) { toast(`${f.name} bukan PDF`); continue; }
+    if (!isPdf) { toast(`${f.name} bukan PDF / data latihan`); continue; }
     if (f.size > MAX_FILE) { toast(`${f.name} terlalu besar (maks 200 MB)`); continue; }
     toast(`Menyimpan ${f.name}…`, 10000);
     try {
@@ -402,10 +483,27 @@ $('#pdf-input').addEventListener('change', async (e) => {
       console.error(err);
       toast(`Gagal menyimpan ${f.name}: ${err.message || err}`, 4000);
     }
+    sheets = await lib.listSheets();
   }
-  if (ok) toast(ok === 1 ? 'Partitur tersimpan ✓' : `${ok} partitur tersimpan ✓`);
+  if (ok) toast(ok === 1 ? 'Tersimpan ✓' : `${ok} file tersimpan ✓`);
   refreshList();
 });
+
+// ---------- practice ----------
+const practice = new Practice($('#practice'), {
+  toast,
+  getA4: () => settings.a4,
+  onClose: () => { updateWakeLock(); refreshList(); },
+});
+async function openPractice(id) {
+  const sheet = await lib.getSheet(id);
+  if (!sheet?.lesson) return toast('Belum ada data latihan');
+  if (tuner.running) $('#tuner-toggle').click();
+  if (metro.running) toggleMetro();
+  await practice.open(sheet);
+  updateWakeLock();
+  lib.updateSheet(id, { opened: Date.now() });
+}
 
 // ---------- viewer ----------
 let currentSheet = null;
@@ -429,7 +527,9 @@ viewer.onCenterTap = () => {
 async function openSheet(id) {
   const sheet = await lib.getSheet(id);
   if (!sheet) return toast('Partitur tidak ditemukan');
+  if (!sheet.data) return openPractice(id);
   currentSheet = sheet;
+  $('#viewer-learn').hidden = !sheet.lesson;
   $('#viewer-title').textContent = sheet.name;
   $('#page-indicator').textContent = 'Memuat…';
   $('#viewer').classList.remove('immersive');
@@ -459,6 +559,7 @@ function closeViewer() {
   refreshList();
 }
 $('#viewer-close').addEventListener('click', closeViewer);
+$('#viewer-learn').addEventListener('click', () => { const id = currentSheet?.id; closeViewer(); if (id) openPractice(id); });
 $('#page-prev').addEventListener('click', () => viewer.prev());
 $('#page-next').addEventListener('click', () => viewer.next());
 $('#zoom-in').addEventListener('click', () => viewer.setZoom(viewer.zoom * 1.4));

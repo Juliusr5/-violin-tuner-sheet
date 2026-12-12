@@ -205,8 +205,9 @@
     <section class="view" id="view-sheets" aria-labelledby="t-sheets">
       <header class="view-head">
         <h1 id="t-sheets">Partitur</h1>
-        <label class="btn primary small-btn" for="pdf-input">＋ Upload PDF</label>
-        <input type="file" id="pdf-input" accept="application/pdf,.pdf" multiple hidden>
+        <label class="btn primary small-btn" for="pdf-input">＋ Upload</label>
+        <input type="file" id="pdf-input" accept="application/pdf,.pdf,.json,.alung,.musicxml,.xml,application/json,application/xml,text/xml" multiple hidden>
+        <input type="file" id="lesson-input" accept=".json,.alung,.musicxml,.xml,application/json,application/xml,text/xml" hidden>
       </header>
       <input type="search" id="sheet-search" placeholder="Cari partitur…" aria-label="Cari partitur">
       <ul class="sheet-list" id="sheet-list"></ul>
@@ -214,6 +215,7 @@
         <div class="empty-icon">🎼</div>
         <p>Belum ada partitur.</p>
         <p class="small muted">Upload file PDF music sheet biola. File disimpan di perangkat ini, jadi bisa dibuka walau offline.</p>
+        <p class="small muted">Untuk mode <b>Latihan</b> (play/pause + posisi jari berjalan), upload juga file data latihan: <b>.alung.json</b> atau <b>MusicXML</b> (export dari MuseScore).</p>
       </div>
       <p class="small muted" id="storage-info"></p>
     </section>
@@ -259,7 +261,60 @@
       <button class="icon-btn" id="page-prev" aria-label="Halaman sebelumnya">‹</button>
       <span id="page-indicator"></span>
       <button class="icon-btn" id="page-next" aria-label="Halaman berikutnya">›</button>
+      <button class="chip sheet-learn" id="viewer-learn" hidden>🎓 Latihan</button>
       <button class="chip" id="viewer-metro"><i class="pulse" id="vm-pulse"></i>♩ <span id="viewer-metro-label">Metronom</span></button>
+    </div>
+  </div>
+
+  <!-- Practice (learn a song) -->
+  <div class="practice" id="practice" hidden>
+    <div class="pr-bar">
+      <button class="icon-btn" id="pr-close" aria-label="Tutup">✕</button>
+      <div class="pr-title" id="pr-title"></div>
+      <button class="chip" id="pr-naming" title="Nama not">Do Re Mi</button>
+      <button class="chip" id="pr-zoom" title="Perbesar partitur">🔍</button>
+    </div>
+    <div class="pr-sheet" id="pr-sheet">
+      <div class="pr-pagewrap" id="pr-pagewrap"><div class="pr-page" id="pr-page"></div></div>
+      <svg id="pr-strip" class="pr-strip" width="100%" hidden></svg>
+      <div class="pr-count" id="pr-count" hidden>4</div>
+    </div>
+    <div class="pr-side">
+    <div class="pr-now">
+      <div class="pr-note" id="pr-note">–</div>
+      <div class="pr-meta" id="pr-meta"></div>
+      <div class="pr-next small muted" id="pr-next"></div>
+    </div>
+    <svg class="pr-board" id="pr-board" aria-label="Papan jari"></svg>
+    <div class="pr-wait" id="pr-wait" hidden>
+      <div class="pr-meter"><i></i><b id="pr-meter-needle"></b></div>
+      <div class="small" id="pr-heard">Mainkan not yang hijau…</div>
+    </div>
+    <div class="pr-controls">
+      <div class="pr-row">
+        <button class="icon-btn" id="pr-restart" aria-label="Ke awal">⏮</button>
+        <button class="icon-btn" id="pr-mprev" aria-label="Birama sebelumnya">‹</button>
+        <button class="pr-playbtn" id="pr-play" aria-label="Putar / jeda">▶</button>
+        <button class="icon-btn" id="pr-mnext" aria-label="Birama berikutnya">›</button>
+        <button class="pr-measure" id="pr-measure" title="Ketuk untuk pilih birama">1 / 1</button>
+      </div>
+      <input type="range" id="pr-seek" min="1" max="1" value="1" aria-label="Birama">
+      <div class="pr-row pr-tempo">
+        <button class="icon-btn" id="pr-slower" aria-label="Lebih lambat">−</button>
+        <span>♩ = <b id="pr-bpm">94</b></span>
+        <input type="range" id="pr-rate" min="30" max="150" value="100" aria-label="Kecepatan">
+        <span class="small muted" id="pr-ratepct">100%</span>
+        <button class="icon-btn" id="pr-faster" aria-label="Lebih cepat">+</button>
+      </div>
+      <div class="pr-chips">
+        <button class="chip" data-opt="violin">🎻 Biola</button>
+        <button class="chip" data-opt="piano">🎹 Piano</button>
+        <button class="chip" data-opt="vocal">🎤 Vokal</button>
+        <button class="chip" data-opt="click">♩ Klik</button>
+        <button class="chip" data-opt="wait">👂 Mode Tunggu</button>
+        <button class="chip" data-opt="loop"><span id="pr-loop-label">Ulang</span></button>
+      </div>
+    </div>
     </div>
   </div>
 

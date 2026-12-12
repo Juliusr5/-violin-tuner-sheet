@@ -12,7 +12,7 @@ export function loadPdfjs() {
   return pdfjsPromise;
 }
 
-async function openDoc(data) {
+export async function openDoc(data) {
   const pdfjs = await loadPdfjs();
   // pdf.js transfers (detaches) the buffer, so hand it a copy
   return pdfjs.getDocument({

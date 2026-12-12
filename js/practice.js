@@ -1,0 +1,827 @@
+// Practice mode (“Latihan”): plays a lesson in tempo, follows the notes on the sheet,
+// and shows which string / finger / position / bow to use on a horizontal fingerboard.
+// “Mode Tunggu” listens through the microphone and only moves on when you play the right note.
+import { getAudioContext, unlockAudio, midiToFreq, freqToMidi } from './audio.js';
+import { KEYS, keyPositionMap, spellInKey } from './fingerboard.js';
+import { openDoc } from './viewer.js';
+import { Tuner } from './tuner.js';
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+const LETTERS = ['C', 'D', 'E', 'F', 'G', 'A', 'B'];
+const ACC = { '-2': '𝄫', '-1': '♭', 0: '', 1: '♯', 2: '𝄪' };
+const SOLF = ['Do', 'Re', 'Mi', 'Fa', 'Sol', 'La', 'Si'];
+const SOLF_UP = ['Di', 'Ri', null, 'Fi', 'Sel', 'Li', null];
+const SOLF_DOWN = [null, 'Ra', 'Me', null, 'Se', 'Le', 'Sa'];
+const STRINGS = [
+  { name: 'G', midi: 55, letter: 4 },
+  { name: 'D', midi: 62, letter: 1 },
+  { name: 'A', midi: 69, letter: 5 },
+  { name: 'E', midi: 76, letter: 2 },
+];
+const ROMAN = ['0', 'I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
+const MAX_SEMI = 17;
+
+function el(name, attrs = {}, parent) {
+  const n = document.createElementNS(SVGNS, name);
+  for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
+  if (parent) parent.appendChild(n);
+  return n;
+}
+
+// ---------------------------------------------------------------------------
+// String / finger / position for every violin note
+// ---------------------------------------------------------------------------
+export function prepareViolin(lesson) {
+  const key = KEYS[lesson.key] || KEYS.C;
+  let pos = 1;
+  const notes = lesson.parts.violin;
+  notes.forEach((n, i) => {
+    if (n.p) pos = n.p;
+    n.p = pos;
+    n.cont = i > 0 && notes[i - 1].tie && notes[i - 1].m === n.m; // tied continuation (no new bow)
+    let best = null;
+    const cands = STRINGS.map((s, si) => ({ si, semi: n.m - s.midi })).filter((c) => c.semi >= 0 && c.semi <= 24);
+    if (n.s != null) best = cands.find((c) => c.si === n.s);
+    if (!best && n.f === 0) best = cands.find((c) => c.semi === 0);
+    if (!best && n.f != null) {
+      best = cands.find((c) => keyPositionMap(pos, key, STRINGS[c.si]).fingers.get(c.semi) === n.f);
+      // fingering given but the note is chromatic: same finger, half step off
+      if (!best) best = cands.find((c) => {
+        const m = keyPositionMap(pos, key, STRINGS[c.si]);
+        return [...m.fingers].some(([s, f]) => f === n.f && Math.abs(s - c.semi) === 1);
+      });
+    }
+    if (!best) { // inside the reach of the current position
+      best = cands.filter((c) => {
+        const m = keyPositionMap(pos, key, STRINGS[c.si]);
+        return c.semi === 0 ? pos === 1 : c.semi >= m.lo - 1 && c.semi <= m.hi + 1;
+      }).sort((a, b) => b.si - a.si)[0];
+    }
+    if (!best) best = cands.filter((c) => c.semi <= 7).sort((a, b) => b.si - a.si)[0] || cands[cands.length - 1];
+    n.s = best ? best.si : 0;
+    n.semi = best ? best.semi : 0;
+    if (n.f == null) {
+      if (n.semi === 0) n.f = 0;
+      else {
+        const m = keyPositionMap(pos, key, STRINGS[n.s]);
+        let f = m.fingers.get(n.semi);
+        if (f == null) { // nearest finger
+          let bd = 99;
+          for (const [s, ff] of m.fingers) if (Math.abs(s - n.semi) < bd) { bd = Math.abs(s - n.semi); f = ff; }
+        }
+        n.f = f;
+      }
+    }
+  });
+  return notes;
+}
+
+// ---------------------------------------------------------------------------
+// Tiny synthesiser for guide melody / piano / vocal
+// ---------------------------------------------------------------------------
+class Synth {
+  constructor() {
+    this.active = new Set();
+    this.vol = { violin: 0.9, piano: 0.75, vocal: 0.6, click: 0.8 };
+  }
+  ensure() {
+    const ac = getAudioContext();
+    if (this.ac !== ac) {
+      this.ac = ac;
+      this.master = ac.createGain();
+      this.master.gain.value = 0.9;
+      const comp = ac.createDynamicsCompressor();
+      this.master.connect(comp).connect(ac.destination);
+    }
+    return ac;
+  }
+  track(nodes, end) {
+    const item = { nodes, end };
+    this.active.add(item);
+    setTimeout(() => this.active.delete(item), Math.max(0, (end - this.ac.currentTime) * 1000) + 300);
+  }
+  note(part, midi, when, dur) {
+    const ac = this.ensure();
+    const f = midiToFreq(midi);
+    const g = ac.createGain();
+    const end = when + dur;
+    g.connect(this.master);
+    const nodes = [g];
+    const v = this.vol[part];
+    if (part === 'piano') {
+      const peak = 0.16 * v * (midi < 48 ? 1.2 : 1);
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.exponentialRampToValueAtTime(peak, when + 0.006);
+      g.gain.exponentialRampToValueAtTime(peak * 0.25, when + Math.min(1.4, dur + 0.6));
+      g.gain.setValueAtTime(peak * 0.25, Math.max(when + 0.01, end - 0.01));
+      g.gain.exponentialRampToValueAtTime(0.0001, end + 0.12);
+      for (const [type, mult, amp] of [['triangle', 1, 1], ['sine', 2, 0.35], ['sine', 3, 0.12]]) {
+        const o = ac.createOscillator();
+        o.type = type; o.frequency.value = f * mult;
+        const og = ac.createGain(); og.gain.value = amp;
+        o.connect(og).connect(g);
+        o.start(when); o.stop(end + 0.15);
+        nodes.push(o);
+      }
+    } else {
+      const violin = part === 'violin';
+      const peak = (violin ? 0.13 : 0.12) * v;
+      const lp = ac.createBiquadFilter();
+      lp.type = 'lowpass'; lp.frequency.value = violin ? 3200 : 1600; lp.Q.value = violin ? 1.2 : 0.5;
+      lp.connect(g);
+      const o = ac.createOscillator();
+      o.type = violin ? 'sawtooth' : 'triangle';
+      o.frequency.value = f;
+      // delayed vibrato
+      const lfo = ac.createOscillator(); lfo.frequency.value = violin ? 5.6 : 5;
+      const lg = ac.createGain(); lg.gain.setValueAtTime(0, when);
+      lg.gain.linearRampToValueAtTime(f * (violin ? 0.006 : 0.004), when + Math.min(0.45, dur * 0.6));
+      lfo.connect(lg).connect(o.frequency);
+      o.connect(lp);
+      const att = violin ? 0.06 : 0.05;
+      g.gain.setValueAtTime(0.0001, when);
+      g.gain.linearRampToValueAtTime(peak, when + Math.min(att, dur / 2));
+      g.gain.setValueAtTime(peak, Math.max(when + att, end - 0.06));
+      g.gain.linearRampToValueAtTime(0.0001, end + 0.04);
+      o.start(when); o.stop(end + 0.08); lfo.start(when); lfo.stop(end + 0.08);
+      nodes.push(o, lfo);
+    }
+    this.track(nodes, end);
+  }
+  click(when, accent) {
+    const ac = this.ensure();
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(accent ? 1500 : 1000, when);
+    g.gain.setValueAtTime(0.35 * this.vol.click, when);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + 0.05);
+    o.connect(g).connect(this.master);
+    o.start(when); o.stop(when + 0.06);
+  }
+  stopAll() {
+    const now = this.ac?.currentTime || 0;
+    for (const item of this.active) {
+      for (const n of item.nodes) {
+        try {
+          if (n instanceof GainNode) { n.gain.cancelScheduledValues(now); n.gain.setTargetAtTime(0.0001, now, 0.02); }
+          else n.stop(now + 0.08);
+        } catch {}
+      }
+    }
+    this.active.clear();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Practice view
+// ---------------------------------------------------------------------------
+export class Practice {
+  constructor(root, { toast, getA4, onClose }) {
+    this.root = root;
+    this.toast = toast;
+    this.getA4 = getA4;
+    this.onClose = onClose;
+    this.synth = new Synth();
+    this.q = (s) => root.querySelector(s);
+    this.playing = false;
+    this.opts = { violin: true, piano: true, vocal: false, click: false, wait: false, loop: false, naming: 'rel' };
+    this.rate = 1;
+    this.bind();
+  }
+
+  // ---------- open / close ----------
+  async open(sheet) {
+    const lesson = sheet.lesson;
+    this.sheet = sheet;
+    this.lesson = lesson;
+    this.key = KEYS[lesson.key] || KEYS.C;
+    this.violin = prepareViolin(lesson);
+    this.measures = lesson.measures;
+    this.parts = lesson.parts;
+    this.endBeat = this.measures.length
+      ? this.measures[this.measures.length - 1].t + this.measures[this.measures.length - 1].beats
+      : Math.max(...this.violin.map((n) => n.t + n.d));
+    const saved = JSON.parse(localStorage.getItem('alung-practice-' + sheet.id) || '{}');
+    Object.assign(this.opts, saved.opts || {});
+    this.opts.wait = false;
+    this.rate = saved.rate || 1;
+    this.loopA = saved.loopA || 1;
+    this.loopB = saved.loopB || Math.min(4, this.measures.length);
+    this.beat = this.measures[Math.max(0, (saved.measure || 1) - 1)]?.t || 0;
+    this.idx = -1;
+
+    this.q('#pr-title').textContent = lesson.title || sheet.name;
+    this.q('#pr-seek').max = this.measures.length;
+    this.root.hidden = false;
+    document.body.style.overflow = 'hidden';
+    this.syncChips();
+    this.updateTempo();
+
+    this.hasCoords = !!(sheet.data && this.violin[0]?.pg != null && this.measures[0]?.sy);
+    this.q('#pr-strip').toggleAttribute('hidden', this.hasCoords); // SVG has no .hidden property
+    this.q('#pr-pagewrap').hidden = !this.hasCoords;
+    this.pageCache = new Map();
+    if (this.hasCoords) {
+      try { this.doc = await openDoc(sheet.data); } catch (e) { console.error(e); this.hasCoords = false; }
+    }
+    if (!this.hasCoords) {
+      this.q('#pr-strip').removeAttribute('hidden');
+      this.q('#pr-pagewrap').hidden = true;
+      this.buildStrip();
+    } else this.stripNotes = this.stripG = null;
+    this.drawBoardBase();
+    this.seek(this.beat, true);
+  }
+
+  close() {
+    this.pause();
+    this.stopWait();
+    this.saveState();
+    this.root.hidden = true;
+    document.body.style.overflow = '';
+    this.doc?.destroy(); this.doc = null;
+    for (const c of this.pageCache?.values() || []) { if (c.canvas) c.canvas.width = c.canvas.height = 0; }
+    this.pageCache = new Map();
+    this.onClose?.();
+  }
+
+  saveState() {
+    if (!this.sheet) return;
+    const { wait, ...opts } = this.opts;
+    localStorage.setItem('alung-practice-' + this.sheet.id, JSON.stringify({
+      opts, rate: this.rate, loopA: this.loopA, loopB: this.loopB, measure: this.measureAt(this.beat).n,
+    }));
+  }
+
+  // ---------- helpers ----------
+  get bpm() { return Math.round(this.lesson.tempo * this.rate); }
+  get spb() { return 60 / (this.lesson.tempo * this.rate); }
+
+  measureIndexAt(beat) {
+    const ms = this.measures;
+    let lo = 0, hi = ms.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ms[mid].t <= beat + 1e-6) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+  measureAt(beat) { return this.measures[this.measureIndexAt(beat)] || { n: 1, t: 0, beats: 4 }; }
+
+  noteIndexAt(beat) {
+    const v = this.violin;
+    let lo = -1, hi = v.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (v[mid].t <= beat + 1e-6) lo = mid; else hi = mid - 1; }
+    return lo;
+  }
+
+  nameOf(n) {
+    const sp = spellInKey(n.m, this.key);
+    const letter = LETTERS[sp.letter] + ACC[sp.alter] + sp.octave;
+    const solf = sp.chroma > 0 ? SOLF_UP[sp.degree] : sp.chroma < 0 ? SOLF_DOWN[sp.degree] : SOLF[sp.degree];
+    const angka = sp.degree + 1 + (sp.chroma > 0 ? '♯' : sp.chroma < 0 ? '♭' : '');
+    return { letter, solf, angka };
+  }
+
+  // ---------- transport ----------
+  play() {
+    if (this.playing) return;
+    if (this.opts.wait) return this.startWait();
+    this.release = unlockAudio();
+    const ac = this.synth.ensure();
+    if (this.beat >= this.endBeat - 0.01) this.beat = 0;
+    if (this.opts.loop) {
+      const a = this.measures[this.loopA - 1], b = this.measures[this.loopB - 1];
+      if (a && b && (this.beat < a.t || this.beat >= b.t + b.beats)) this.beat = a.t;
+    }
+    // start at a note onset or measure start
+    const m = this.measureAt(this.beat);
+    if (this.beat - m.t < 0.05) this.beat = m.t;
+    this.playing = true;
+    // count-in: one bar of clicks
+    const countBeats = Math.round(m.beats) || 4;
+    const startAt = ac.currentTime + 0.12;
+    for (let i = 0; i < countBeats; i++) this.synth.click(startAt + i * this.spb, i === 0);
+    this.t0 = startAt + countBeats * this.spb;
+    this.b0 = this.beat;
+    this.schedBeat = this.beat;
+    this.counting = true;
+    this.ptr = {};
+    for (const p of ['violin', 'piano', 'vocal']) {
+      const arr = p === 'violin' ? this.violin : this.parts[p] || [];
+      let i = 0; while (i < arr.length && arr[i].t < this.beat - 1e-6) i++;
+      this.ptr[p] = i;
+    }
+    this.timer = setInterval(() => this.schedule(), 25);
+    this.schedule();
+    this.raf = requestAnimationFrame(this.tick);
+    this.q('#pr-play').textContent = '⏸';
+    this.q('#pr-play').classList.add('on');
+  }
+
+  pause() {
+    if (!this.playing) return;
+    this.playing = false;
+    clearInterval(this.timer);
+    cancelAnimationFrame(this.raf);
+    this.synth.stopAll();
+    this.release?.(); this.release = null;
+    this.q('#pr-play').textContent = '▶';
+    this.q('#pr-play').classList.remove('on');
+    this.q('#pr-count').hidden = true;
+    this.saveState();
+  }
+
+  toggle() { this.playing || this.waiting ? (this.waiting ? this.stopWait() : this.pause()) : this.play(); }
+
+  timeOf(beat) { return this.t0 + (beat - this.b0) * this.spb; }
+  beatNow() { return this.b0 + (getAudioContext().currentTime - this.t0) / this.spb; }
+
+  schedule() {
+    const ac = getAudioContext();
+    const horizon = ac.currentTime + 0.25;
+    const hb = this.b0 + (horizon - this.t0) / this.spb;
+    let limit = this.endBeat;
+    if (this.opts.loop) {
+      const b = this.measures[this.loopB - 1];
+      if (b) limit = Math.min(limit, b.t + b.beats);
+    }
+    const upto = Math.min(hb, limit);
+    for (const p of ['violin', 'piano', 'vocal']) {
+      if (!this.opts[p]) { // keep pointer moving so toggling on mid-song works
+        const arr = p === 'violin' ? this.violin : this.parts[p] || [];
+        while (this.ptr[p] < arr.length && arr[this.ptr[p]].t < upto) this.ptr[p]++;
+        continue;
+      }
+      const arr = p === 'violin' ? this.violin : this.parts[p] || [];
+      while (this.ptr[p] < arr.length && arr[this.ptr[p]].t < upto) {
+        const n = arr[this.ptr[p]++];
+        if (p === 'violin' && n.cont) continue;
+        let d = n.d;
+        // merge tied continuation into one sustained note
+        if (p === 'violin') { let j = this.ptr[p]; let prev = n; while (prev.tie && arr[j] && arr[j].m === n.m) { d += arr[j].d; prev = arr[j]; j++; } }
+        const when = this.timeOf(n.t);
+        if (when < ac.currentTime - 0.02) continue;
+        this.synth.note(p, n.m, when, Math.max(0.05, d * this.spb * (p === 'piano' ? 1 : 0.97)));
+      }
+    }
+    if (this.opts.click) {
+      let b = Math.ceil(this.schedBeat - 1e-6);
+      while (b < upto) {
+        const m = this.measureAt(b);
+        const rel = b - m.t;
+        if (Math.abs(rel - Math.round(rel)) < 1e-6 && this.timeOf(b) >= ac.currentTime - 0.01) this.synth.click(this.timeOf(b), Math.round(rel) === 0);
+        b += 1;
+      }
+    }
+    this.schedBeat = Math.max(this.schedBeat, upto);
+  }
+
+  tick = () => {
+    if (!this.playing) return;
+    this.raf = requestAnimationFrame(this.tick);
+    const ac = getAudioContext();
+    const count = this.q('#pr-count');
+    if (ac.currentTime < this.t0) {
+      const left = Math.ceil((this.t0 - ac.currentTime) / this.spb);
+      count.hidden = false; count.textContent = left;
+      return;
+    }
+    count.hidden = true;
+    const beat = this.beatNow();
+    let limit = this.endBeat;
+    if (this.opts.loop) {
+      const b = this.measures[this.loopB - 1];
+      if (b) limit = Math.min(limit, b.t + b.beats);
+    }
+    if (beat >= limit) {
+      if (this.opts.loop) {
+        const a = this.measures[this.loopA - 1];
+        this.pause();
+        this.beat = a ? a.t : 0;
+        this.play();
+        return;
+      }
+      this.pause();
+      this.seek(0, true);
+      this.toast('Selesai! 🎉');
+      return;
+    }
+    this.beat = beat;
+    this.render(beat);
+  };
+
+  seek(beat, force = false) {
+    this.beat = Math.max(0, Math.min(beat, this.endBeat - 0.001));
+    if (this.playing) { this.pause(); this.play(); return; }
+    this.render(this.beat, force);
+  }
+
+  seekMeasure(n) {
+    n = Math.max(1, Math.min(this.measures.length, n));
+    const m = this.measures[n - 1];
+    if (this.waiting) {
+      const i = this.violin.findIndex((v) => v.t >= m.t - 1e-6);
+      this.waitIdx = i < 0 ? this.violin.length - 1 : i;
+      this.beat = this.violin[this.waitIdx].t;
+      this.render(this.beat, true);
+      return;
+    }
+    this.seek(m.t, true);
+  }
+
+  // ---------- render current state ----------
+  render(beat, force = false) {
+    const mi = this.measureIndexAt(beat);
+    const m = this.measures[mi];
+    this.q('#pr-measure').textContent = `${m.n} / ${this.measures.length}`;
+    this.q('#pr-seek').value = m.n;
+    let idx = this.noteIndexAt(beat);
+    // inside a rest: show the upcoming note as “next”
+    const cur = idx >= 0 ? this.violin[idx] : null;
+    const sounding = cur && beat < cur.t + cur.d + 1e-6 ? cur : null;
+    if (idx !== this.idx || force || !!sounding !== this.sounding) {
+      this.idx = idx;
+      this.sounding = !!sounding;
+      const next = this.violin[idx + 1];
+      this.showNote(sounding, next);
+      this.drawBoard(sounding, next);
+      this.updateStripHighlight(idx);
+    }
+    if (this.hasCoords) this.moveCursor(beat, m, sounding);
+    else this.moveStrip(beat);
+  }
+
+  showNote(n, next) {
+    const big = this.q('#pr-note'), meta = this.q('#pr-meta'), nx = this.q('#pr-next');
+    if (!n) {
+      big.innerHTML = '<span class="muted">istirahat</span>';
+      meta.innerHTML = '';
+    } else {
+      const nm = this.nameOf(n);
+      const rel = this.opts.naming === 'angka' ? nm.angka : nm.solf;
+      big.innerHTML = `${nm.letter.replace(/(\d)$/, '<sub>$1</sub>')} <small>${rel}</small>`;
+      const finger = n.f === 0 ? 'senar lepas' : `jari <b>${n.f}</b>`;
+      const bow = n.cont ? '<span class="bowtag">⌒ lanjut (tie)</span>' : n.b === 'down' ? '<span class="bowtag">⊓ turun</span>' : n.b === 'up' ? '<span class="bowtag">V naik</span>' : '';
+      meta.innerHTML = `<span class="strtag s${n.s}">Senar ${STRINGS[n.s].name}</span> ${finger} · Pos. ${ROMAN[n.p]} ${bow}`;
+    }
+    if (next) {
+      const nm = this.nameOf(next);
+      nx.innerHTML = `Berikutnya: <b>${nm.letter}</b> · ${STRINGS[next.s].name} · ${next.f === 0 ? 'lepas' : 'jari ' + next.f}${next.p !== (n?.p ?? next.p) ? ` · <b class="warn">pindah ke Pos. ${ROMAN[next.p]}</b>` : ''}`;
+    } else nx.textContent = '';
+  }
+
+  // ---------- horizontal fingerboard ----------
+  bx(semi) { return 34 + 318 * (1 - Math.pow(2, -semi / 12)) / (1 - Math.pow(2, -(MAX_SEMI + 0.6) / 12)); }
+  by(si) { return 18 + (3 - si) * 24; }
+
+  drawBoardBase() {
+    const svg = this.q('#pr-board');
+    svg.innerHTML = '';
+    svg.setAttribute('viewBox', '0 0 360 108');
+    el('rect', { x: 34, y: 6, width: 322, height: 96, rx: 6, fill: '#1d1814', stroke: '#3a3029' }, svg);
+    this.bandLayer = el('g', {}, svg);
+    // semitone guides at common finger spots
+    for (let s = 1; s <= MAX_SEMI; s++) {
+      el('line', { x1: this.bx(s), x2: this.bx(s), y1: 8, y2: 100, stroke: '#2b231d', 'stroke-width': 1 }, svg);
+    }
+    el('rect', { x: 31, y: 4, width: 5, height: 100, rx: 2, fill: '#e9dccb' }, svg);
+    STRINGS.forEach((s, si) => {
+      const y = this.by(si);
+      el('line', { x1: 34, x2: 356, y1: y, y2: y, stroke: '#b9a58f', 'stroke-width': 1 + (3 - si) * 0.4, opacity: .85 }, svg);
+      el('text', { x: 12, y: y + 4, 'text-anchor': 'middle', 'font-size': 11, 'font-weight': 700, fill: '#a8998b' }, svg).textContent = s.name;
+    });
+    this.dotLayer = el('g', {}, svg);
+  }
+
+  drawBoard(n, next) {
+    const band = this.bandLayer, dots = this.dotLayer;
+    band.innerHTML = ''; dots.innerHTML = '';
+    const ref = n || next;
+    if (!ref) return;
+    const pos = ref.p;
+    // position band + ghost dots for the 4 fingers on every string
+    let lo = 99, hi = 0;
+    STRINGS.forEach((s, si) => {
+      const m = keyPositionMap(pos, this.key, s);
+      lo = Math.min(lo, m.lo); hi = Math.max(hi, m.hi);
+      for (const [semi, f] of m.fingers) {
+        if (semi > MAX_SEMI) continue;
+        const x = this.bx(semi) - 6;
+        el('circle', { cx: x, cy: this.by(si), r: 6.5, fill: 'none', stroke: '#6d6056', 'stroke-width': 1 }, dots);
+        el('text', { x, y: this.by(si) + 3, 'text-anchor': 'middle', 'font-size': 7, fill: '#8a7a6c' }, dots).textContent = f;
+      }
+    });
+    const x1 = this.bx(Math.max(0, lo - 1)) + 2, x2 = Math.min(356, this.bx(Math.min(MAX_SEMI, hi)) + 4);
+    el('rect', { x: x1, y: 7, width: Math.max(8, x2 - x1), height: 94, rx: 6, fill: 'rgba(216,154,82,.12)' }, band);
+    el('text', { x: x1 + 3, y: 106, 'font-size': 7, fill: '#d89a52' }, band).textContent = 'Pos. ' + ROMAN[pos];
+
+    const put = (note, cls) => {
+      const x = note.semi === 0 ? 22 : this.bx(note.semi) - 6;
+      const y = this.by(note.s);
+      if (cls === 'next') {
+        el('circle', { cx: x, cy: y, r: 9, fill: 'none', stroke: '#e8dccb', 'stroke-width': 1.6, 'stroke-dasharray': '3 2' }, dots);
+        return;
+      }
+      el('circle', { cx: x, cy: y, r: 14, fill: 'rgba(76,195,138,.25)', class: 'pr-glow' }, dots);
+      el('circle', { cx: x, cy: y, r: 10, fill: '#4cc38a', stroke: '#fff', 'stroke-width': 1.5 }, dots);
+      el('text', { x, y: y + 4.2, 'text-anchor': 'middle', 'font-size': 12, 'font-weight': 800, fill: '#0d1f16' }, dots)
+        .textContent = note.f === 0 ? '0' : note.f;
+      // highlight the string being played
+      el('line', { x1: 34, x2: 356, y1: y, y2: y, stroke: '#4cc38a', 'stroke-width': 2, opacity: .55 }, dots);
+    };
+    if (next && (!n || next.t !== n.t)) put(next, 'next');
+    if (n) put(n, 'cur');
+  }
+
+  // ---------- sheet (PDF) follow ----------
+  async pageCanvas(pg, scale) {
+    const hit = this.pageCache.get(pg);
+    if (hit && hit.scale === scale) return hit;
+    if (hit?.pending && hit.scale === scale) return hit.pending;
+    const pending = (async () => {
+      const page = await this.doc.getPage(pg + 1);
+      const vp1 = page.getViewport({ scale: 1 });
+      const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
+      let rs = scale * dpr;
+      const px = vp1.width * rs * vp1.height * rs;
+      if (px > 12e6) rs *= Math.sqrt(12e6 / px);
+      const vp = page.getViewport({ scale: rs });
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
+      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      const entry = { canvas, scale, vp1 };
+      this.pageCache.set(pg, entry);
+      // keep at most 3 pages in memory
+      if (this.pageCache.size > 3) {
+        for (const [k, e] of this.pageCache) {
+          if (k !== pg && Math.abs(k - pg) > 1 && e.canvas) { e.canvas.width = e.canvas.height = 0; this.pageCache.delete(k); break; }
+        }
+      }
+      return entry;
+    })();
+    this.pageCache.set(pg, { scale, pending });
+    return pending;
+  }
+
+  async showSystem(m) {
+    const key = m.pg + ':' + m.sys;
+    const wrap = this.q('#pr-pagewrap');
+    const W = wrap.clientWidth;
+    const sysMeasures = this.measures.filter((x) => x.sys === m.sys);
+    const xa = Math.min(...sysMeasures.map((x) => x.x0)) - 22;
+    const xb = Math.max(...sysMeasures.map((x) => x.x1)) + 6;
+    const scale = (W / (xb - xa)) * (this.zoom || 1);
+    if (this.shownKey === key && this.shownScale === scale) return;
+    this.shownKey = key; this.shownScale = scale;
+    const entry = await this.pageCanvas(m.pg, scale);
+    if (this.shownKey !== key) return;
+    const page = this.q('#pr-page');
+    const H = entry.vp1.height;
+    if (page.firstChild !== entry.canvas) page.replaceChildren(entry.canvas, this.q('#pr-cursor') || this.makeCursor());
+    entry.canvas.style.width = entry.vp1.width * scale + 'px';
+    entry.canvas.style.height = H * scale + 'px';
+    this.pageScale = scale; this.pageH = H;
+    const top = (H - (m.sy[1] + 48)) * scale;
+    this.offX = xa * scale; this.offY = top;
+    page.style.transform = `translate(${-this.offX}px, ${-this.offY}px)`;
+    // prefetch the next page
+    const nextM = this.measures.find((x) => x.pg === m.pg + 1);
+    if (nextM) setTimeout(() => this.pageCanvas(nextM.pg, scale), 400);
+  }
+
+  makeCursor() {
+    const c = document.createElement('div');
+    c.id = 'pr-cursor';
+    c.innerHTML = '<div class="pr-line"></div><div class="pr-box"></div>';
+    return c;
+  }
+
+  moveCursor(beat, m, sounding) {
+    this.showSystem(m);
+    const cur = this.q('#pr-cursor');
+    if (!cur || !this.pageScale) return;
+    const s = this.pageScale, H = this.pageH;
+    const line = cur.querySelector('.pr-line'), box = cur.querySelector('.pr-box');
+    // x of the play line: interpolate between violin notes in this measure, else linear
+    const inM = this.violin.filter((v) => v.n === m.n);
+    let x;
+    if (inM.length) {
+      const pts = [{ t: m.t, x: m.x0 + 8 }, ...inM.map((v) => ({ t: v.t, x: v.x })), { t: m.t + m.beats, x: m.x1 - 2 }];
+      let k = 0; while (k < pts.length - 2 && pts[k + 1].t <= beat) k++;
+      const a = pts[k], b = pts[k + 1];
+      x = a.x + (b.x - a.x) * Math.min(1, Math.max(0, (beat - a.t) / Math.max(1e-6, b.t - a.t)));
+    } else x = m.x0 + (m.x1 - m.x0) * ((beat - m.t) / m.beats);
+    line.style.left = x * s + 'px';
+    line.style.top = (H - m.sy[1] - 4) * s + 'px';
+    line.style.height = (m.sy[1] - m.sy[0] + 8) * s + 'px';
+    if (sounding && sounding.pg === m.pg) {
+      box.hidden = false;
+      box.style.left = (sounding.x - 7) * s + 'px';
+      box.style.top = (H - sounding.st[1] - 12) * s + 'px';
+      box.style.width = 14 * s + 'px';
+      box.style.height = (sounding.st[1] - sounding.st[0] + 24) * s + 'px';
+    } else box.hidden = true;
+    // zoomed: keep the line in view horizontally
+    if ((this.zoom || 1) > 1) {
+      const wrap = this.q('#pr-pagewrap');
+      const want = x * s - wrap.clientWidth * 0.35;
+      this.offX = Math.max(0, want);
+      this.q('#pr-page').style.transform = `translate(${-this.offX}px, ${-this.offY}px)`;
+    }
+  }
+
+  // ---------- fallback note strip (no PDF coordinates, e.g. MusicXML) ----------
+  buildStrip() {
+    const svg = this.q('#pr-strip');
+    svg.innerHTML = '';
+    const PX = 46;
+    this.stripPX = PX;
+    const H = 150, BOTTOM = 100, HS = 5;
+    const yOf = (step) => BOTTOM - (step - 30) * HS;
+    svg.setAttribute('height', H);
+    const g = el('g', {}, svg);
+    this.stripG = g;
+    const width = this.endBeat * PX + 400;
+    for (let i = 0; i < 5; i++) el('line', { x1: 0, x2: width, y1: BOTTOM - i * 10, y2: BOTTOM - i * 10, stroke: '#6d6056' }, g);
+    for (const m of this.measures) {
+      el('line', { x1: 60 + m.t * PX - 8, x2: 60 + m.t * PX - 8, y1: BOTTOM - 40, y2: BOTTOM, stroke: '#6d6056' }, g);
+      el('text', { x: 60 + m.t * PX - 6, y: BOTTOM - 46, 'font-size': 9, fill: '#6d6056' }, g).textContent = m.n;
+    }
+    this.stripNotes = this.violin.map((n) => {
+      const sp = spellInKey(n.m, this.key);
+      const step = sp.octave * 7 + sp.letter;
+      const x = 60 + n.t * PX, y = yOf(step);
+      const ng = el('g', { class: 'sn' }, g);
+      for (let s = 28; s >= step; s -= 2) el('line', { x1: x - 9, x2: x + 9, y1: yOf(s), y2: yOf(s), stroke: '#6d6056' }, ng);
+      for (let s = 40; s <= step; s += 2) el('line', { x1: x - 9, x2: x + 9, y1: yOf(s), y2: yOf(s), stroke: '#6d6056' }, ng);
+      el('rect', { x: x - 6, y: y - 4, width: Math.max(10, n.d * PX - 6), height: 8, rx: 4, fill: '#4a3f36', class: 'dur' }, ng);
+      el('ellipse', { cx: x, cy: y, rx: 6, ry: 4.5, fill: '#f4ece4', class: 'head' }, ng);
+      if (sp.alter !== 0 && sp.chroma !== 0) el('text', { x: x - 14, y: y + 4, 'font-size': 12, fill: '#f4ece4' }, ng).textContent = ACC[sp.alter];
+      el('text', { x, y: 22, 'text-anchor': 'middle', 'font-size': 10, 'font-weight': 700, fill: '#d89a52' }, ng).textContent = n.f;
+      return ng;
+    });
+    el('line', { x1: 0, x2: 0, y1: 30, y2: 140, stroke: '#4cc38a', 'stroke-width': 2, class: 'playhead' }, svg);
+  }
+  moveStrip(beat) {
+    if (!this.stripG) return;
+    const W = this.q('#pr-sheet').clientWidth;
+    const head = W * 0.3;
+    this.stripG.setAttribute('transform', `translate(${head - 60 - beat * this.stripPX},0)`);
+    const ph = this.q('#pr-strip .playhead');
+    ph.setAttribute('x1', head); ph.setAttribute('x2', head);
+  }
+  updateStripHighlight(idx) {
+    if (!this.stripNotes) return;
+    this.stripNotes.forEach((g, i) => g.classList.toggle('on', i === idx));
+  }
+
+  // ---------- wait mode (listen to the violin) ----------
+  async startWait() {
+    this.pause();
+    this.waitIdx = Math.max(0, this.violin.findIndex((v) => v.t >= this.beat - 1e-6));
+    while (this.violin[this.waitIdx]?.cont) this.waitIdx++;
+    this.tuner = this.tuner || new Tuner((r) => this.onHear(r));
+    try {
+      await this.tuner.start();
+    } catch (e) {
+      this.toast('Mikrofon tidak bisa dibuka');
+      return;
+    }
+    this.waiting = true;
+    this.hold = 0; this.lastAdvance = performance.now(); this.heardGap = true;
+    this.q('#pr-wait').hidden = false;
+    this.q('#pr-play').textContent = '⏸'; this.q('#pr-play').classList.add('on');
+    this.showWaitTarget();
+  }
+
+  stopWait() {
+    if (!this.waiting) return;
+    this.waiting = false;
+    this.tuner?.stop();
+    this.q('#pr-wait').hidden = true;
+    this.q('#pr-play').textContent = '▶'; this.q('#pr-play').classList.remove('on');
+  }
+
+  showWaitTarget() {
+    const n = this.violin[this.waitIdx];
+    if (!n) { this.stopWait(); this.toast('Selesai! Hebat 🎉'); return; }
+    this.beat = n.t;
+    this.render(n.t + 1e-4, true);
+    this.q('#pr-heard').textContent = 'Mainkan not yang hijau…';
+    this.q('#pr-meter-needle').style.left = '50%';
+  }
+
+  onHear(r) {
+    if (!this.waiting) return;
+    const n = this.violin[this.waitIdx];
+    if (!n) return;
+    const meter = this.q('#pr-meter-needle'), heard = this.q('#pr-heard');
+    if (!r) { this.hold = 0; this.heardGap = true; heard.textContent = 'Mainkan not yang hijau…'; return; }
+    const midi = freqToMidi(r.freq, this.getA4());
+    const diff = (midi - n.m) * 100; // cents
+    const near = Math.round(midi);
+    const nm = this.nameOf({ m: near });
+    meter.style.left = 50 + Math.max(-50, Math.min(50, diff / 2)) + '%';
+    const ok = Math.abs(diff) < 45;
+    const want = this.nameOf(n).letter;
+    heard.innerHTML = ok ? `<b class="ok">✓ ${nm.letter}</b>`
+      : Math.abs(diff) >= 60 ? `Terdengar <b>${nm.letter}</b> — cari <b>${want}</b> (${diff > 0 ? 'turunkan' : 'naikkan'})`
+      : `${want} sedikit ${diff > 0 ? 'tinggi' : 'rendah'} (${diff > 0 ? '+' : ''}${Math.round(diff)} sen)`;
+    if (!ok) { this.hold = 0; this.heardGap = true; return; }
+    // same pitch as the previous note: wait for a new bow stroke (short gap) or a moment
+    const prev = this.violin[this.waitIdx - 1];
+    const samePrev = prev && prev.m === n.m;
+    if (samePrev && !this.heardGap && performance.now() - this.lastAdvance < 450) return;
+    if (++this.hold >= 4) {
+      this.hold = 0; this.heardGap = false; this.lastAdvance = performance.now();
+      this.waitIdx++;
+      while (this.violin[this.waitIdx]?.cont) this.waitIdx++;
+      if (this.opts.loop) {
+        const b = this.measures[this.loopB - 1];
+        const nx = this.violin[this.waitIdx];
+        if (!nx || (b && nx.t >= b.t + b.beats)) {
+          const a = this.measures[this.loopA - 1];
+          this.waitIdx = Math.max(0, this.violin.findIndex((v) => v.t >= a.t - 1e-6));
+        }
+      }
+      this.showWaitTarget();
+    }
+  }
+
+  // ---------- controls ----------
+  updateTempo() {
+    this.q('#pr-bpm').textContent = this.bpm;
+    this.q('#pr-rate').value = Math.round(this.rate * 100);
+    this.q('#pr-ratepct').textContent = Math.round(this.rate * 100) + '%';
+  }
+  setRate(r) {
+    this.rate = Math.max(0.3, Math.min(1.5, r));
+    this.updateTempo();
+    if (this.playing) { // keep position, re-anchor the clock
+      const b = this.beatNow();
+      this.pause(); this.beat = Math.max(0, b); this.play();
+    }
+    this.saveState();
+  }
+
+  syncChips() {
+    this.root.querySelectorAll('[data-opt]').forEach((c) => c.classList.toggle('on', !!this.opts[c.dataset.opt]));
+    this.q('#pr-loop-label').textContent = this.opts.loop ? `Ulang ${this.loopA}–${this.loopB}` : 'Ulang';
+    this.q('#pr-naming').textContent = this.opts.naming === 'angka' ? '1 2 3' : 'Do Re Mi';
+  }
+
+  bind() {
+    const q = this.q;
+    q('#pr-close').addEventListener('click', () => this.close());
+    q('#pr-play').addEventListener('click', () => this.toggle());
+    q('#pr-restart').addEventListener('click', () => {
+      const target = this.opts.loop ? this.loopA : 1;
+      if (this.waiting) { this.seekMeasure(target); return; }
+      this.seekMeasure(target);
+    });
+    q('#pr-mprev').addEventListener('click', () => this.seekMeasure(this.measureAt(this.beat).n - 1));
+    q('#pr-mnext').addEventListener('click', () => this.seekMeasure(this.measureAt(this.beat).n + 1));
+    q('#pr-seek').addEventListener('input', (e) => this.seekMeasure(+e.target.value));
+    q('#pr-measure').addEventListener('click', () => {
+      const v = prompt('Mulai dari birama:', this.measureAt(this.beat).n);
+      if (v && +v) this.seekMeasure(+v);
+    });
+    q('#pr-slower').addEventListener('click', () => this.setRate(Math.round(this.rate * 100 - 5) / 100));
+    q('#pr-faster').addEventListener('click', () => this.setRate(Math.round(this.rate * 100 + 5) / 100));
+    q('#pr-rate').addEventListener('change', (e) => this.setRate(+e.target.value / 100));
+    q('#pr-rate').addEventListener('input', (e) => { q('#pr-ratepct').textContent = e.target.value + '%'; q('#pr-bpm').textContent = Math.round(this.lesson.tempo * e.target.value / 100); });
+    q('#pr-zoom').addEventListener('click', () => {
+      this.zoom = (this.zoom || 1) >= 2 ? 1 : (this.zoom || 1) + 0.5;
+      q('#pr-zoom').textContent = this.zoom === 1 ? '🔍' : '🔍' + this.zoom + '×';
+      this.shownKey = null;
+      this.render(this.beat, true);
+    });
+    q('#pr-naming').addEventListener('click', () => {
+      this.opts.naming = this.opts.naming === 'angka' ? 'rel' : 'angka';
+      this.syncChips(); this.render(this.beat, true); this.saveState();
+    });
+    this.root.querySelectorAll('[data-opt]').forEach((chip) => chip.addEventListener('click', () => {
+      const k = chip.dataset.opt;
+      if (k === 'loop') {
+        if (!this.opts.loop) {
+          const cur = this.measureAt(this.beat).n;
+          const v = prompt('Ulangi birama (contoh: 12-15):', `${cur}-${Math.min(this.measures.length, cur + 3)}`);
+          const mm = v && v.match(/(\d+)\s*[-–sampai ]+\s*(\d+)/);
+          if (!mm) return;
+          this.loopA = Math.max(1, Math.min(+mm[1], +mm[2]));
+          this.loopB = Math.min(this.measures.length, Math.max(+mm[1], +mm[2]));
+          this.opts.loop = true;
+          this.seekMeasure(this.loopA);
+        } else this.opts.loop = false;
+      } else if (k === 'wait') {
+        this.opts.wait = !this.opts.wait;
+        if (this.opts.wait) { this.pause(); this.startWait(); } else this.stopWait();
+      } else {
+        this.opts[k] = !this.opts[k];
+        if (!this.opts[k] && this.playing) { this.pause(); this.play(); }
+      }
+      this.syncChips();
+      this.saveState();
+    }));
+    window.addEventListener('resize', () => { if (!this.root.hidden) { this.shownKey = null; this.render(this.beat, true); } });
+    document.addEventListener('visibilitychange', () => { if (document.hidden && !this.root.hidden) { this.pause(); this.stopWait(); this.syncChips(); } });
+  }
+}
