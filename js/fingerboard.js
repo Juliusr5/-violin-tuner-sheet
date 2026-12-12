@@ -107,10 +107,12 @@ export function keyPositionMap(pos, key, str) {
     fingers.set(s, f);
   }
   let lo = semis[0];
-  // 1st position: a scale note just one semitone above the open string is a “low 1” (e.g. G♯ in E major)
-  if (pos === 1 && semis[0] === 2) {
-    const m = str.midi + 1;
-    if (MAJOR.slice(0, 7).includes(((m - key.pc) % 12 + 12) % 12)) { fingers.set(1, 1); lo = 1; }
+  // 1st position: scale notes between the open string and finger 1 are played with a “low 1”
+  // (e.g. G♯ on the G string in E major, D♯ on the D string in F♯ major)
+  if (pos === 1) {
+    for (let s = semis[0] - 1; s >= 1; s--) {
+      if (MAJOR.slice(0, 7).includes(((str.midi + s - key.pc) % 12 + 12) % 12)) { fingers.set(s, 1); lo = s; }
+    }
   }
   return { lo, hi: semis[3], fingers, semis };
 }

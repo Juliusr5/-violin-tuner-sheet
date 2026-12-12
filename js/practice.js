@@ -43,13 +43,18 @@ export function prepareViolin(lesson) {
     const cands = STRINGS.map((s, si) => ({ si, semi: n.m - s.midi })).filter((c) => c.semi >= 0 && c.semi <= 24);
     if (n.s != null) best = cands.find((c) => c.si === n.s);
     if (!best && n.f === 0) best = cands.find((c) => c.semi === 0);
-    if (!best && n.f != null) {
-      best = cands.find((c) => keyPositionMap(pos, key, STRINGS[c.si]).fingers.get(c.semi) === n.f);
-      // fingering given but the note is chromatic: same finger, half step off
-      if (!best) best = cands.find((c) => {
+    if (!best && n.f != null && n.f > 0) {
+      // the written finger tells the string: pick the string where that finger, in this position,
+      // lands closest to the note (a finger can stretch at most a whole step low/high)
+      let bd = 99;
+      for (const c of cands) {
+        if (c.semi === 0) continue;
         const m = keyPositionMap(pos, key, STRINGS[c.si]);
-        return [...m.fingers].some(([s, f]) => f === n.f && Math.abs(s - c.semi) === 1);
-      });
+        const home = m.semis[n.f - 1];
+        const d = Math.abs(c.semi - home);
+        if (d < bd || (d === bd && best && c.semi < best.semi)) { bd = d; best = c; }
+      }
+      if (bd > 2) best = null;
     }
     if (!best) { // inside the reach of the current position
       best = cands.filter((c) => {
