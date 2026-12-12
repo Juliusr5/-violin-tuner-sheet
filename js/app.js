@@ -10,7 +10,7 @@ const $$ = (s) => [...document.querySelectorAll(s)];
 
 // ---------- settings ----------
 const settings = Object.assign(
-  { a4: 440, target: 'auto', bpm: 90, beats: 4, sub: 1, sound: 'click', vol: 80, position: 1, naming: 'letter', accidental: 'sharp' },
+  { a4: 440, target: 'auto', bpm: 90, beats: 4, sub: 1, sound: 'click', vol: 80, position: 1, naming: 'rel', accidental: 'sharp', key: 'C' },
   JSON.parse(localStorage.getItem('alung-settings') || '{}'),
 );
 const save = () => localStorage.setItem('alung-settings', JSON.stringify(settings));
@@ -260,10 +260,14 @@ const board = new Fingerboard({
   desc: $('#position-desc'),
   getA4: () => settings.a4,
 });
+$('#key-select').value = settings.key;
 $('#position-select').value = settings.position;
 $('#naming-select').value = settings.naming;
 $('#accidental-select').value = settings.accidental;
-board.set({ position: +settings.position, naming: settings.naming, accidental: settings.accidental });
+const syncAccidental = () => { $('#accidental-wrap').hidden = settings.key !== 'none'; };
+syncAccidental();
+board.set({ key: settings.key, position: +settings.position, naming: settings.naming, accidental: settings.accidental });
+$('#key-select').addEventListener('change', (e) => { settings.key = e.target.value; save(); syncAccidental(); board.set({ key: settings.key }); });
 $('#position-select').addEventListener('change', (e) => { settings.position = +e.target.value; save(); board.set({ position: settings.position }); });
 $('#naming-select').addEventListener('change', (e) => { settings.naming = e.target.value; save(); board.set({ naming: settings.naming }); });
 $('#accidental-select').addEventListener('change', (e) => { settings.accidental = e.target.value; save(); board.set({ accidental: settings.accidental }); });

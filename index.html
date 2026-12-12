@@ -134,9 +134,26 @@
       <header class="view-head"><h1 id="t-board">Posisi Jari &amp; Not</h1></header>
 
       <div class="board-controls">
+        <label>Do =
+          <select id="key-select">
+            <option value="C" selected>Do = C (natural)</option>
+            <option value="G">Do = G (1♯)</option>
+            <option value="D">Do = D (2♯)</option>
+            <option value="A">Do = A (3♯)</option>
+            <option value="E">Do = E (4♯)</option>
+            <option value="B">Do = B (5♯)</option>
+            <option value="Fs">Do = F♯ (6♯)</option>
+            <option value="F">Do = F (1♭)</option>
+            <option value="Bb">Do = B♭ (2♭)</option>
+            <option value="Eb">Do = E♭ (3♭)</option>
+            <option value="Ab">Do = A♭ (4♭)</option>
+            <option value="Db">Do = D♭ (5♭)</option>
+            <option value="none">Kromatik (semua not)</option>
+          </select>
+        </label>
         <label>Posisi
           <select id="position-select">
-            <option value="0">Semua not</option>
+            <option value="0">Semua posisi</option>
             <option value="1" selected>Posisi 1</option>
             <option value="2">Posisi 2</option>
             <option value="3">Posisi 3</option>
@@ -148,11 +165,13 @@
         </label>
         <label>Nama not
           <select id="naming-select">
-            <option value="letter" selected>C D E (huruf)</option>
-            <option value="solfege">Do Re Mi</option>
+            <option value="rel" selected>Do Re Mi</option>
+            <option value="angka">Angka 1 2 3</option>
+            <option value="letter">Huruf C D E</option>
+            <option value="solfege">Do tetap = C</option>
           </select>
         </label>
-        <label>Tanda
+        <label id="accidental-wrap" hidden>Tanda
           <select id="accidental-select">
             <option value="sharp" selected>♯ (kres)</option>
             <option value="flat">♭ (mol)</option>
@@ -168,16 +187,18 @@
         </div>
       </div>
 
+      <div class="small muted" id="position-desc"></div>
+
       <div class="legend small">
         <span><i class="dot nat"></i> not natural</span>
-        <span><i class="dot acc"></i> kres/mol</span>
+        <span><i class="dot acc"></i> kres/mol (di luar tangga nada)</span>
         <span><i class="dot fing">1</i> nomor jari</span>
+        <span><i class="dot do"></i> Do</span>
       </div>
 
       <div class="board-scroll">
         <svg id="fingerboard" aria-label="Papan jari biola"></svg>
       </div>
-      <p class="small muted" id="position-desc"></p>
     </section>
 
     <!-- ===================== LIBRARY ===================== -->

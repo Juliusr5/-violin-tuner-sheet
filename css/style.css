@@ -183,3 +183,11 @@ input[type="search"] { margin-bottom: 12px; }
   .board-controls { grid-template-columns: 1fr 1fr; }
 }
 .brand { font-size: .72rem; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); margin-bottom: 2px; }
+.board-controls label[hidden] { display: none; }
+.dot.do { background: var(--good); }
+#position-desc { margin-top: 12px; line-height: 1.6; }
+#position-desc b { color: var(--text); }
+.pattern { list-style: none; padding: 0; margin: 6px 0 0; display: flex; flex-direction: column; gap: 4px; }
+.pattern li { background: var(--surface); border-radius: 10px; padding: 6px 10px; color: var(--text); font-size: .85rem; }
+.pattern .pf { display: inline-flex; width: 16px; height: 16px; border-radius: 50%; background: var(--accent); color: var(--accent-ink); font-size: .65rem; font-weight: 800; align-items: center; justify-content: center; margin-right: 3px; vertical-align: 1px; }
+.pattern i { color: var(--muted); }

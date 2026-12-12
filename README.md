@@ -4,7 +4,7 @@ Aplikasi web (PWA) untuk biola yang bisa dipasang di iPhone seperti aplikasi bia
 
 - **Tuner** — mendengarkan biola lewat mikrofon iPhone (algoritma YIN), mode Auto (deteksi senar G/D/A/E otomatis), pilih senar manual, atau Kromatik. Referensi A4 bisa diatur (430–450 Hz, mis. 442). Ada tombol nada referensi.
 - **Metronom** — 30–240 BPM, birama 2/4 s.d. 12/8 dengan aksen, subdivisi (seperdelapan, triol, seperenambelas), 3 jenis suara, tap tempo.
-- **Posisi Jari & Not** — papan jari interaktif: semua not di 4 senar (G3–E7), posisi 1–7 dengan nomor jari, nama not huruf (C D E) atau Do Re Mi, kres/mol. Ketuk not untuk mendengar nadanya dan melihatnya di paranada.
+- **Posisi Jari & Not** — papan jari interaktif: semua not di 4 senar (G3–E7), posisi 1–7 dengan nomor jari. Pilih **Do = C, G, D, A, E, B, F♯, F, B♭, E♭, A♭, D♭** (solmisasi relatif): papan jari menampilkan do-re-mi / angka 1 2 3 sesuai nada dasar, Do ditandai hijau, dan pola jari tiap senar (jari rapat/renggang). Ketuk not untuk mendengar nadanya dan melihatnya di paranada lengkap dengan tanda kunci.
 - **Partitur** — upload PDF music sheet, disimpan di perangkat (IndexedDB) sehingga bisa dibuka offline. Ingat halaman terakhir & zoom, bisa ganti nama, hapus, bagikan, dan nyalakan metronom langsung dari layar partitur.
 
 Tidak perlu server/backend — semua berjalan di browser. pdf.js disertakan di `vendor/pdfjs` (lisensi Apache-2.0).
