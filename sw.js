@@ -1,5 +1,5 @@
 // Offline cache for Alung Violin. Bump VERSION when files change.
-const VERSION = 'alung-violin-v6';
+const VERSION = 'alung-violin-v7';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/audio.js', 'js/practice.js', 'js/musicxml.js', 'js/tuner.js', 'js/metronome.js', 'js/fingerboard.js', 'js/library.js', 'js/viewer.js',
@@ -32,7 +32,8 @@ self.addEventListener('fetch', (e) => {
       if (hit) return hit;
     }
     try {
-      const res = await fetch(req);
+      // revalidate with the server so updates are not held back by the HTTP cache
+      const res = await fetch(req, isVendor ? {} : { cache: 'no-cache' });
       if (res.ok) cache.put(req, res.clone());
       return res;
     } catch {

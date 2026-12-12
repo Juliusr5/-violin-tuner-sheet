@@ -303,6 +303,7 @@ export class Practice {
     // count-in: one bar of clicks — never slower than the song's real tempo,
     // so practising at a low speed doesn't drag out the countdown
     const countBeats = Math.round(m.beats) || 4;
+    this.countBeats = countBeats;
     this.countSpb = Math.min(this.spb, 60 / this.lesson.tempo);
     const startAt = ac.currentTime + 0.12;
     for (let i = 0; i < countBeats; i++) this.synth.click(startAt + i * this.countSpb, i === 0);
@@ -396,7 +397,7 @@ export class Practice {
     }
     const count = this.q('#pr-count');
     if (ac.currentTime < this.t0) {
-      const left = Math.ceil((this.t0 - ac.currentTime) / this.countSpb);
+      const left = Math.min(this.countBeats, Math.ceil((this.t0 - ac.currentTime) / this.countSpb));
       count.hidden = false; count.textContent = left;
       return;
     }

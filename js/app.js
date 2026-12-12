@@ -591,5 +591,17 @@ document.addEventListener('visibilitychange', () => {
 refreshList();
 
 if ('serviceWorker' in navigator && location.protocol !== 'file:') {
-  navigator.serviceWorker.register('sw.js').catch((e) => console.warn('SW', e));
+  // updateViaCache 'none': always fetch sw.js fresh, so new versions are found right away
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => {
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) reg.update().catch(() => {}); });
+  }).catch((e) => console.warn('SW', e));
+  // a new version took over: reload (unless the user is busy reading or practising)
+  let reloading = false;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (reloading || !hadController) return;
+    if ($('#practice').hidden && $('#viewer').hidden && !tuner.running && !metro.running) {
+      reloading = true; location.reload();
+    } else toast('Versi baru siap — tutup lalu buka lagi aplikasinya', 5000);
+  });
 }
