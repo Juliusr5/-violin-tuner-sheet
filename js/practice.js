@@ -45,6 +45,7 @@ export function positionFor(key, si, semi, f) {
 
 // fingering: { [noteIndex]: { s, f } } — the player's own choices, laid over the sheet's
 // style: 'high' (avoid 1st position, default) or 'sheet' (as printed in the score)
+export { highFinger };
 export function prepareViolin(lesson, fingering = {}, style = 'high') {
   const key = KEYS[lesson.key] || KEYS.C;
   const notes = lesson.parts.violin;
@@ -68,23 +69,34 @@ export function prepareViolin(lesson, fingering = {}, style = 'high') {
 // Fingering that lives in the upper positions (II/III…) and uses 1st position only when it
 // clearly pays off: dynamic programming over (position, string, finger) per note, with costs
 // for staying in 1st position, shifting, string crossings and sliding one finger.
-const POS_COST = [0, 5, 0, 0, 0.4, 0.9, 2, 3];
-function highFinger(notes, key) {
-  const maps = [];
-  for (let p = 1; p <= 7; p++) maps[p] = STRINGS.map((st) => keyPositionMap(p, key, st));
+export const FINGER_W = {
+  pos: [0, 5, 0, 0, 0.4, 0.9, 2, 3],   // staying in each position (1st is discouraged)
+  // the player prefers shifting to crossing strings: crossings are expensive, shifts cheap
+  shiftBase: 1.0, shiftPer: 0.3,         // a shift, plus per position travelled
+  fastShift: 2.5,                        // …more in the middle of quick notes
+  cross: [9, 9, 8, 4],                   // per string crossed, by interval: same note, ½, 1, wider
+  skip: 1.5,                             // jumping over a string
+  slide1: 1.4, slide: 2,                 // same finger sliding to another note
+}
+function highFinger(notes, key, W = FINGER_W) {
+  const POS_COST = W.pos;
+  // Violin fingering follows letter names: in position p, finger f plays the letter p+f−1 steps
+  // above the open string, sharpened or flattened as the music says (E and E♯ are both "finger 1"
+  // on the D string in 1st position). So the finger comes from the spelling, not from semitones.
   const opts = notes.map((n) => {
     const o = [];
+    const sp = spellInKey(n.m, key);
+    const noteStep = (sp.octave + 1) * 7 + sp.letter;
     STRINGS.forEach((st, si) => {
       const semi = n.m - st.midi;
       if (semi < 0 || semi > 26) return;
+      const openStep = Math.floor(st.midi / 12) * 7 + st.letter;
       for (let p = 1; p <= 7; p++) {
         if (semi === 0) { o.push({ s: si, f: 0, p, semi, c: 0.8 + POS_COST[p] * 0.5 }); continue; }
-        const mp = maps[p][si];
-        for (let f = 1; f <= 4; f++) {
-          const d = mp.fingers.get(semi) === f ? 0 : Math.abs(semi - mp.semis[f - 1]);
-          // reaching a half step past the hand frame: easy for a low 1, awkward for an extended 4
-          if (d <= 1) o.push({ s: si, f, p, semi, c: POS_COST[p] + d * (f === 4 && semi > mp.semis[3] ? 0.9 : 0.25) + (f === 4 ? 0.4 : 0) });
-        }
+        let f = noteStep - openStep - p + 1;
+        if (f === 0 && p === 1) f = 1; // e.g. D♯ on the D string: a low 1st finger
+        if (f < 1 || f > 4) continue;
+        o.push({ s: si, f, p, semi, c: POS_COST[p] + (sp.chroma ? 0.15 : 0) + (f === 4 ? 0.3 : 0) });
       }
     });
     return o;
@@ -102,11 +114,12 @@ function highFinger(notes, key) {
         let t = cost[i - 1][ai] + b.c;
         if (n.cont) { if (a.s !== b.s || a.f !== b.f || a.p !== b.p) t += 100; }
         else {
-          if (a.p !== b.p) t += (2.5 + 0.4 * Math.abs(a.p - b.p)) * (rest ? 0.4 : 1) * (a.f === 0 || b.f === 0 ? 0.6 : 1);
+          // shifting is easiest after a rest or an open string, hardest in the middle of quick notes
+          if (a.p !== b.p) t += (W.shiftBase + W.shiftPer * Math.abs(a.p - b.p)) * (rest ? 0.4 : 1) * (a.f === 0 || b.f === 0 ? 0.6 : 1) * (!rest && prev.d <= 0.5 ? (W.fastShift || 1) : 1);
           const ds = Math.abs(a.s - b.s), step = Math.abs(n.m - prev.m);
           // a half/whole step should stay on the string; crossing for it is clumsy
-          t += ds * (step <= 1 ? 2 : step === 2 ? 1.1 : 0.3) + (ds >= 2 ? 1.5 : 0);
-          if (a.f && a.f === b.f && a.s === b.s && a.semi !== b.semi && !rest) t += Math.abs(a.semi - b.semi) === 1 ? 0.5 : 1;
+          t += ds * W.cross[Math.min(step, 3)] + (ds >= 2 ? W.skip : 0);
+          if (a.f && a.f === b.f && a.s === b.s && a.semi !== b.semi && !rest) t += Math.abs(a.semi - b.semi) === 1 ? (W.slide1 ?? 0.5) : (W.slide ?? 1);
         }
         if (t < best) { best = t; arg = ai; }
       });
