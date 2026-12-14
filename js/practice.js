@@ -446,7 +446,8 @@ export class Practice {
     if (this.beat - m.t < 0.05) this.beat = m.t;
     this.playing = true;
     // count-in: a fixed quick countdown (0.5 s per tick, ~2 s), independent of the practice tempo
-    const countBeats = this.opts.countin === false ? 0 : (Math.round(m.beats) || 4);
+    const countBeats = this.opts.countin === false || this.skipCount ? 0 : (Math.round(m.beats) || 4);
+    this.skipCount = false;
     this.countBeats = countBeats;
     this.countSpb = 0.5;
     const startAt = ac.currentTime + 0.12;
@@ -981,15 +982,15 @@ export class Practice {
   // ---------- controls ----------
   updateTempo() {
     this.q('#pr-bpm').textContent = this.bpm;
-    this.q('#pr-rate').value = Math.round(this.rate * 100);
     this.q('#pr-ratepct').textContent = Math.round(this.rate * 100) + '%';
+    this.root.querySelectorAll('#pr-presets button').forEach((b) => b.classList.toggle('on', Math.abs(+b.dataset.rate - this.rate) < 0.005));
   }
   setRate(r) {
     this.rate = Math.max(0.3, Math.min(1.5, r));
     this.updateTempo();
-    if (this.playing) { // keep position, re-anchor the clock
+    if (this.playing) { // keep position, re-anchor the clock (no new count-in)
       const b = this.beatNow();
-      this.pause(); this.beat = Math.max(0, b); this.play();
+      this.pause(); this.beat = Math.max(0, b); this.skipCount = true; this.play();
     }
     this.saveState();
   }
@@ -1098,10 +1099,27 @@ export class Practice {
       const v = prompt('Mulai dari birama:', this.measureAt(this.beat).n);
       if (v && +v) this.seekMeasure(+v);
     });
-    q('#pr-slower').addEventListener('click', () => this.setRate(Math.round(this.rate * 100 - 5) / 100));
-    q('#pr-faster').addEventListener('click', () => this.setRate(Math.round(this.rate * 100 + 5) / 100));
-    q('#pr-rate').addEventListener('change', (e) => this.setRate(+e.target.value / 100));
-    q('#pr-rate').addEventListener('input', (e) => { q('#pr-ratepct').textContent = e.target.value + '%'; q('#pr-bpm').textContent = Math.round(this.lesson.tempo * e.target.value / 100); });
+    // tempo: ±1 BPM (hold to repeat), tap the number to type it, or a preset
+    const setBpm = (bpm) => this.setRate(Math.round(bpm) / this.lesson.tempo);
+    const hold = (btn, dir) => {
+      let t1, t2;
+      const stop = () => { clearTimeout(t1); clearInterval(t2); };
+      btn.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        setBpm(this.bpm + dir);
+        t1 = setTimeout(() => { t2 = setInterval(() => setBpm(this.bpm + dir), 90); }, 450);
+      });
+      for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) btn.addEventListener(ev, stop);
+    };
+    hold(q('#pr-slower'), -1);
+    hold(q('#pr-faster'), +1);
+    q('#pr-bpmbtn').addEventListener('click', () => {
+      const lo = Math.ceil(this.lesson.tempo * 0.3), hi = Math.floor(this.lesson.tempo * 1.5);
+      const v = prompt(`Tempo (♩ per menit, ${lo}–${hi}). Asli: ${this.lesson.tempo}`, this.bpm);
+      const n = v && parseInt(v, 10);
+      if (n) setBpm(Math.max(lo, Math.min(hi, n)));
+    });
+    this.root.querySelectorAll('#pr-presets button').forEach((b) => b.addEventListener('click', () => this.setRate(+b.dataset.rate)));
     q('#pr-zoom').addEventListener('click', () => {
       this.zoom = (this.zoom || 1) >= 2 ? 1 : (this.zoom || 1) + 0.5;
       q('#pr-zoom').textContent = this.zoom === 1 ? '🔍' : '🔍' + this.zoom + '×';

@@ -218,7 +218,7 @@
         <p class="small muted">Untuk mode <b>Latihan</b> (play/pause + posisi jari berjalan), upload juga file data latihan: <b>.alung.json</b> atau <b>MusicXML</b> (export dari MuseScore).</p>
       </div>
       <p class="small muted" id="storage-info"></p>
-      <p class="small muted" style="text-align:center">Alung Violin · versi 13</p>
+      <p class="small muted" style="text-align:center">Alung Violin · versi 14</p>
     </section>
   </main>
 
@@ -316,11 +316,16 @@
       </div>
       <input type="range" id="pr-seek" min="1" max="1" value="1" aria-label="Birama">
       <div class="pr-row pr-tempo">
-        <button class="icon-btn" id="pr-slower" aria-label="Lebih lambat">−</button>
-        <span>♩ = <b id="pr-bpm">94</b></span>
-        <input type="range" id="pr-rate" min="30" max="150" value="100" aria-label="Kecepatan">
-        <span class="small muted" id="pr-ratepct">100%</span>
-        <button class="icon-btn" id="pr-faster" aria-label="Lebih cepat">+</button>
+        <button class="icon-btn" id="pr-slower" aria-label="Lebih lambat 1 BPM">−</button>
+        <button class="pr-bpmbtn" id="pr-bpmbtn" aria-label="Ketuk untuk ketik tempo">♩ = <b id="pr-bpm">94</b> <span class="small muted" id="pr-ratepct">100%</span></button>
+        <button class="icon-btn" id="pr-faster" aria-label="Lebih cepat 1 BPM">+</button>
+      </div>
+      <div class="pr-presets" id="pr-presets">
+        <button data-rate="0.5">50%</button>
+        <button data-rate="0.6">60%</button>
+        <button data-rate="0.75">75%</button>
+        <button data-rate="0.9">90%</button>
+        <button data-rate="1">100%</button>
       </div>
       <div class="pr-chips">
         <button class="chip" data-opt="violin">🎻 Biola</button>
