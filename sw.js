@@ -1,15 +1,16 @@
 // Offline cache for Alung Violin. Bump VERSION when files change.
-const VERSION = 'alung-violin-v18';
+const VERSION = 'alung-violin-v19';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/audio.js', 'js/practice.js', 'js/musicxml.js', 'js/tuner.js', 'js/metronome.js', 'js/fingerboard.js', 'js/library.js', 'js/viewer.js',
   'vendor/pdfjs/pdf.min.mjs', 'vendor/pdfjs/pdf.worker.min.mjs',
   'icons/icon-192.png', 'icons/apple-touch-icon.png',
 ];
-const PIANO = 'alung-piano-v1';
+const PIANO = 'alung-samples-v2'; // recorded piano + violin
 const PIANO_FILES = [];
 for (let o = 1; o <= 7; o++) for (const n of ['C', 'Ds', 'Fs', 'A']) PIANO_FILES.push(`vendor/piano/${n}${o}.mp3`);
 PIANO_FILES.push('vendor/piano/C8.mp3');
+for (const n of ['G3', 'A3', 'C4', 'E4', 'G4', 'A4', 'C5', 'E5', 'G5', 'A5', 'C6', 'E6', 'G6', 'A6', 'C7']) PIANO_FILES.push(`vendor/violin/${n}.mp3`);
 
 self.addEventListener('install', (e) => {
   e.waitUntil(Promise.all([
@@ -34,7 +35,7 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   const isVendor = req.url.includes('/vendor/');
   e.respondWith((async () => {
-    const cache = await caches.open(req.url.includes('/vendor/piano/') ? PIANO : VERSION);
+    const cache = await caches.open(/\/vendor\/(piano|violin)\//.test(req.url) ? PIANO : VERSION);
     if (isVendor) {
       const hit = await cache.match(req);
       if (hit) return hit;

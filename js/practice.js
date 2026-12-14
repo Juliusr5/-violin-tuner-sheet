@@ -187,21 +187,28 @@ function autoFinger(notes, key) {
 // ---------------------------------------------------------------------------
 // Tiny synthesiser for guide melody / piano / vocal
 // ---------------------------------------------------------------------------
-// Real piano samples (Salamander Grand via tonejs-instruments, MIT), every minor third
-const PIANO_SAMPLES = [];
-for (let o = 1; o <= 7; o++) for (const [n, pc] of [['C', 0], ['Ds', 3], ['Fs', 6], ['A', 9]]) PIANO_SAMPLES.push({ name: n + o, midi: 12 * (o + 1) + pc });
-PIANO_SAMPLES.push({ name: 'C8', midi: 108 });
-let pianoBytes = null; // Promise<Map name→ArrayBuffer>, shared across audio contexts
-function fetchPiano() {
-  if (!pianoBytes) {
-    pianoBytes = Promise.all(PIANO_SAMPLES.map(async (sm) => {
-      const r = await fetch(`vendor/piano/${sm.name}.mp3`);
-      if (!r.ok) throw new Error('piano ' + sm.name);
-      return [sm.name, await r.arrayBuffer()];
-    })).then((e) => new Map(e)).catch((e) => { pianoBytes = null; throw e; });
-  }
-  return pianoBytes;
+// Recorded instruments (tonejs-instruments, MIT): piano = Salamander Grand, every minor third;
+// violin = sustained bowed notes on G/A/C/E, with small tuning corrections in cents
+const SAMPLE_SETS = { piano: { dir: 'vendor/piano', list: [] }, violin: { dir: 'vendor/violin', list: [] } };
+for (let o = 1; o <= 7; o++) for (const [n, pc] of [['C', 0], ['Ds', 3], ['Fs', 6], ['A', 9]]) SAMPLE_SETS.piano.list.push({ name: n + o, midi: 12 * (o + 1) + pc, cents: 0 });
+SAMPLE_SETS.piano.list.push({ name: 'C8', midi: 108, cents: 0 });
+for (const [name, midi, cents] of [['G3', 55, -1], ['A3', 57, -1], ['C4', 60, -2], ['E4', 64, 0], ['G4', 67, -5], ['A4', 69, 3],
+  ['C5', 72, 8], ['E5', 76, 7], ['G5', 79, 5], ['A5', 81, -5], ['C6', 84, -16], ['E6', 88, 13], ['G6', 91, 14], ['A6', 93, 7], ['C7', 96, 7]]) {
+  SAMPLE_SETS.violin.list.push({ name, midi, cents });
 }
+const sampleBytes = {}; // set → Promise<Map name→ArrayBuffer>, shared across audio contexts
+function fetchSamples(set) {
+  if (!sampleBytes[set]) {
+    const { dir, list } = SAMPLE_SETS[set];
+    sampleBytes[set] = Promise.all(list.map(async (sm) => {
+      const r = await fetch(`${dir}/${sm.name}.mp3`);
+      if (!r.ok) throw new Error(set + ' ' + sm.name);
+      return [sm.name, await r.arrayBuffer()];
+    })).then((e) => new Map(e)).catch((e) => { sampleBytes[set] = null; throw e; });
+  }
+  return sampleBytes[set];
+}
+const fetchPiano = () => Promise.all([fetchSamples('piano'), fetchSamples('violin')]);
 
 class Synth {
   constructor() {
@@ -216,24 +223,29 @@ class Synth {
       this.master.gain.value = 0.9;
       const comp = ac.createDynamicsCompressor();
       this.master.connect(comp).connect(ac.destination);
-      this.piano = null;
-      this.loadPiano(ac);
+      this.banks = {};
+      for (const set of Object.keys(SAMPLE_SETS)) this.loadBank(ac, set);
     }
     return ac;
   }
-  async loadPiano(ac) {
+  async loadBank(ac, set) {
     try {
-      const bytes = await fetchPiano();
-      const list = await Promise.all(PIANO_SAMPLES.map(async (sm) => ({ midi: sm.midi, buf: await ac.decodeAudioData(bytes.get(sm.name).slice(0)) })));
-      if (this.ac === ac) this.piano = list;
-    } catch (e) { console.warn('piano samples', e); }
+      const bytes = await fetchSamples(set);
+      const list = await Promise.all(SAMPLE_SETS[set].list.map(async (sm) => ({ ...sm, buf: await ac.decodeAudioData(bytes.get(sm.name).slice(0)) })));
+      if (this.ac === ac) this.banks[set] = list;
+    } catch (e) { console.warn(set + ' samples', e); }
+  }
+  pick(set, midi) {
+    const bank = this.banks[set];
+    let best = bank[0];
+    for (const sm of bank) if (Math.abs(sm.midi - midi) < Math.abs(best.midi - midi)) best = sm;
+    return { sm: best, rate: Math.pow(2, (midi - best.midi) / 12 - best.cents / 1200) };
   }
   samplePiano(ac, midi, when, dur, v) {
-    let best = this.piano[0];
-    for (const sm of this.piano) if (Math.abs(sm.midi - midi) < Math.abs(best.midi - midi)) best = sm;
+    const { sm: best, rate } = this.pick('piano', midi);
     const src = ac.createBufferSource();
     src.buffer = best.buf;
-    src.playbackRate.value = Math.pow(2, (midi - best.midi) / 12);
+    src.playbackRate.value = rate;
     const g = ac.createGain();
     const peak = 0.55 * v * (midi < 48 ? 0.85 : midi > 84 ? 1.15 : 1);
     // short notes ring a little (like a held key), then the damper falls
@@ -248,6 +260,39 @@ class Synth {
     src.stop(Math.min(end + rel * 2, when + best.buf.duration / src.playbackRate.value));
     this.track([g, src], end);
   }
+  // a bowed note: the recording's own attack, held as long as the note, then a quick bow lift.
+  // Notes longer than the recording are continued by cross-fading into its sustained middle.
+  sampleViolin(ac, midi, when, dur, v) {
+    const { sm, rate } = this.pick('violin', midi);
+    const peak = 0.6 * v;
+    const end = when + dur;
+    const len = (sm.buf.duration - 0.7) / rate; // usable seconds before the recording's fade
+    const nodes = [];
+    let t = when, offset = 0, first = true;
+    while (t < end) {
+      const segEnd = Math.min(end, t + len - offset / rate);
+      const g = ac.createGain();
+      const src = ac.createBufferSource();
+      src.buffer = sm.buf; src.playbackRate.value = rate;
+      const fadeIn = first ? 0.012 : 0.35;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.linearRampToValueAtTime(peak, t + fadeIn);
+      if (segEnd < end) { // cross-fade into the next segment
+        g.gain.setValueAtTime(peak, segEnd - 0.35);
+        g.gain.linearRampToValueAtTime(0.0001, segEnd);
+      } else {
+        g.gain.setValueAtTime(peak, end);
+        g.gain.setTargetAtTime(0.0001, end, 0.035);
+      }
+      src.connect(g).connect(this.master);
+      src.start(t, offset);
+      src.stop(segEnd < end ? segEnd + 0.02 : end + 0.25);
+      nodes.push(g, src);
+      if (segEnd >= end) break;
+      t = segEnd - 0.35; offset = 1.5; first = false;
+    }
+    this.track(nodes, end);
+  }
   track(nodes, end) {
     const item = { nodes, end };
     this.active.add(item);
@@ -261,7 +306,8 @@ class Synth {
     g.connect(this.master);
     const nodes = [g];
     const v = this.vol[part];
-    if (part === 'piano' && this.piano) { g.disconnect(); this.samplePiano(ac, midi, when, dur, v); return; }
+    if (part === 'piano' && this.banks.piano) { g.disconnect(); this.samplePiano(ac, midi, when, dur, v); return; }
+    if (part === 'violin' && this.banks.violin) { g.disconnect(); this.sampleViolin(ac, midi, when, dur, v); return; }
     if (part === 'piano') {
       const peak = 0.16 * v * (midi < 48 ? 1.2 : 1);
       g.gain.setValueAtTime(0.0001, when);
