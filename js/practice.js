@@ -68,7 +68,7 @@ export function prepareViolin(lesson, fingering = {}, style = 'high') {
 // Fingering that lives in the upper positions (II/III…) and uses 1st position only when it
 // clearly pays off: dynamic programming over (position, string, finger) per note, with costs
 // for staying in 1st position, shifting, string crossings and sliding one finger.
-const POS_COST = [0, 5, 0, 0, 0.4, 1.2, 2, 3];
+const POS_COST = [0, 5, 0, 0, 0.4, 0.9, 2, 3];
 function highFinger(notes, key) {
   const maps = [];
   for (let p = 1; p <= 7; p++) maps[p] = STRINGS.map((st) => keyPositionMap(p, key, st));
@@ -82,7 +82,8 @@ function highFinger(notes, key) {
         const mp = maps[p][si];
         for (let f = 1; f <= 4; f++) {
           const d = mp.fingers.get(semi) === f ? 0 : Math.abs(semi - mp.semis[f - 1]);
-          if (d <= 1) o.push({ s: si, f, p, semi, c: POS_COST[p] + d * 0.5 + (f === 4 ? 0.3 : 0) });
+          // reaching a half step past the hand frame: easy for a low 1, awkward for an extended 4
+          if (d <= 1) o.push({ s: si, f, p, semi, c: POS_COST[p] + d * (f === 4 && semi > mp.semis[3] ? 0.9 : 0.25) + (f === 4 ? 0.4 : 0) });
         }
       }
     });
@@ -102,9 +103,10 @@ function highFinger(notes, key) {
         if (n.cont) { if (a.s !== b.s || a.f !== b.f || a.p !== b.p) t += 100; }
         else {
           if (a.p !== b.p) t += (2.5 + 0.4 * Math.abs(a.p - b.p)) * (rest ? 0.4 : 1) * (a.f === 0 || b.f === 0 ? 0.6 : 1);
-          const ds = Math.abs(a.s - b.s);
-          t += ds * 0.25 + (ds >= 2 ? 1.5 : 0);
-          if (a.f && a.f === b.f && a.s === b.s && a.semi !== b.semi && !rest) t += 1;
+          const ds = Math.abs(a.s - b.s), step = Math.abs(n.m - prev.m);
+          // a half/whole step should stay on the string; crossing for it is clumsy
+          t += ds * (step <= 1 ? 2 : step === 2 ? 1.1 : 0.3) + (ds >= 2 ? 1.5 : 0);
+          if (a.f && a.f === b.f && a.s === b.s && a.semi !== b.semi && !rest) t += Math.abs(a.semi - b.semi) === 1 ? 0.5 : 1;
         }
         if (t < best) { best = t; arg = ai; }
       });
@@ -769,7 +771,13 @@ export class Practice {
     const marks = this.lesson.marks;
     if (!marks) return svg; // older lesson file: nothing known about the printed marks
     const fm = marks.fing.filter((k) => k[0] === pg), pm = marks.pos.filter((k) => k[0] === pg);
-    for (const [, x0, y0, x1, y1] of [...fm, ...pm]) {
+    // a fingering digit's box is a full em (≈11 pt) but the ink is only ≈6 pt tall: cover just
+    // the ink, or the bow mark sitting right above it gets cut
+    for (const [, x0, y0, x1, y1] of fm) {
+      const top = Math.min(y1, y0 + 6.1);
+      el('rect', { x: x0 - 0.5, y: H - top, width: x1 - x0 + 1, height: top - y0 + 0.6, fill: '#fff' }, svg);
+    }
+    for (const [, x0, y0, x1, y1] of pm) {
       el('rect', { x: x0 - 0.8, y: H - y1 - 0.8, width: x1 - x0 + 1.6, height: y1 - y0 + 1.6, fill: '#fff' }, svg);
     }
     // pair each printed fingering with the nearest note of its own staff (one note per mark)
@@ -795,7 +803,8 @@ export class Practice {
         el('text', { x: n.x, y: H - fy, class: 'ov-f' + (n.custom ? ' mine' : ''), 'text-anchor': 'middle' }, svg).textContent = n.f;
       }
       if (n.f !== 0 && n.p !== prevP) {
-        const py = Math.max(fy + 19, top + 24);
+        // below the staff: above it sit bow marks, fingerings and tempo marks
+        const py = Math.min(n.st[0], n.y - 4) - 9;
         el('text', { x: n.x - 5, y: H - py, class: 'ov-p' }, svg).textContent = 'Pos. ' + ROMAN[n.p];
       }
       if (n.f !== 0) prevP = n.p;
