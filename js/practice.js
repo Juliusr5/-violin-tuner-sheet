@@ -31,10 +31,40 @@ function el(name, attrs = {}, parent) {
 // ---------------------------------------------------------------------------
 // String / finger / position for every violin note
 // ---------------------------------------------------------------------------
-export function prepareViolin(lesson) {
+// Where finger f lands nearest `semi` on a string: the position (1–7) for it, or null if unreachable
+export function positionFor(key, si, semi, f) {
+  if (f === 0) return semi === 0 ? 0 : null;
+  let best = null, bd = 99;
+  for (let p = 1; p <= 7; p++) {
+    const m = keyPositionMap(p, key, STRINGS[si]);
+    const d = m.fingers.get(semi) === f ? 0 : Math.abs(m.semis[f - 1] - semi);
+    if (d < bd) { bd = d; best = p; }
+  }
+  return bd <= 1 ? best : null;
+}
+
+// fingering: { [noteIndex]: { s, f } } — the player's own choices, laid over the sheet's
+export function prepareViolin(lesson, fingering = {}) {
   const key = KEYS[lesson.key] || KEYS.C;
-  let pos = 1;
   const notes = lesson.parts.violin;
+  if (!notes.length || !notes[0].auto) autoFinger(notes, key);
+  let lastP = 1;
+  notes.forEach((n, i) => {
+    const o = fingering[i];
+    Object.assign(n, n.auto);
+    n.custom = false;
+    if (o && STRINGS[o.s] && n.m - STRINGS[o.s].midi >= 0) {
+      n.s = o.s; n.semi = n.m - STRINGS[o.s].midi; n.f = o.f;
+      n.p = o.f === 0 ? lastP : (positionFor(key, o.s, n.semi, o.f) || n.p);
+      n.custom = true;
+    }
+    if (n.f !== 0) lastP = n.p;
+  });
+  return notes;
+}
+
+function autoFinger(notes, key) {
+  let pos = 1;
   notes.forEach((n, i) => {
     if (n.p) pos = n.p;
     n.p = pos;
@@ -77,8 +107,8 @@ export function prepareViolin(lesson) {
         n.f = f;
       }
     }
+    n.auto = { s: n.s, semi: n.semi, f: n.f, p: n.p };
   });
-  return notes;
 }
 
 // ---------------------------------------------------------------------------
@@ -227,8 +257,9 @@ class Synth {
 // Practice view
 // ---------------------------------------------------------------------------
 export class Practice {
-  constructor(root, { toast, getA4, onClose }) {
+  constructor(root, { toast, getA4, onClose, onSaveFingering }) {
     this.root = root;
+    this.onSaveFingering = onSaveFingering;
     this.toast = toast;
     this.getA4 = getA4;
     this.onClose = onClose;
@@ -247,7 +278,10 @@ export class Practice {
     this.sheet = sheet;
     this.lesson = lesson;
     this.key = KEYS[lesson.key] || KEYS.C;
-    this.violin = prepareViolin(lesson);
+    this.fingering = { ...(sheet.fingering || {}) };
+    this.violin = prepareViolin(lesson, this.fingering);
+    this.q('#pr-edit').hidden = true;
+    this.shownKey = null; this.shownScale = null; // the old page canvases are gone
     this.measures = lesson.measures;
     this.parts = lesson.parts;
     this.endBeat = this.measures.length
@@ -294,6 +328,9 @@ export class Practice {
     this.doc?.destroy(); this.doc = null;
     for (const c of this.pageCache?.values() || []) { if (c.canvas) c.canvas.width = c.canvas.height = 0; }
     this.pageCache = new Map();
+    this.shownKey = null;
+    this.q('#pr-page').replaceChildren();
+    this.q('#pr-edit').hidden = true;
     this.onClose?.();
   }
 
@@ -507,6 +544,7 @@ export class Practice {
       this.showNote(sounding, next);
       this.drawBoard(sounding, next);
       this.updateStripHighlight(idx);
+      if (!this.q('#pr-edit').hidden) this.renderEdit();
     }
     if (this.hasCoords) this.moveCursor(beat, m, sounding);
     else this.moveStrip(beat);
@@ -523,7 +561,7 @@ export class Practice {
       big.innerHTML = `${nm.letter.replace(/(\d)$/, '<sub>$1</sub>')} <small>${rel}</small>`;
       const finger = n.f === 0 ? 'senar lepas' : `jari <b>${n.f}</b>`;
       const bow = n.cont ? '<span class="bowtag">⌒ lanjut (tie)</span>' : n.b === 'down' ? '<span class="bowtag">⊓ turun</span>' : n.b === 'up' ? '<span class="bowtag">V naik</span>' : '';
-      meta.innerHTML = `<span class="strtag s${n.s}">Senar ${STRINGS[n.s].name}</span> ${finger} · Pos. ${ROMAN[n.p]} ${bow}`;
+      meta.innerHTML = `<span class="strtag s${n.s}">Senar ${STRINGS[n.s].name}</span> ${finger} · Pos. ${ROMAN[n.p]} ${bow}${n.custom ? ' <span class="bowtag mine">✎ jarimu</span>' : ''}`;
     }
     if (next) {
       const nm = this.nameOf(next);
@@ -605,11 +643,13 @@ export class Practice {
       const dpr = Math.min(window.devicePixelRatio || 1, 2.5);
       let rs = scale * dpr;
       const px = vp1.width * rs * vp1.height * rs;
-      if (px > 12e6) rs *= Math.sqrt(12e6 / px);
+      if (px > 6e6) rs *= Math.sqrt(6e6 / px); // iOS has a small total canvas budget
       const vp = page.getViewport({ scale: rs });
       const canvas = document.createElement('canvas');
       canvas.width = Math.floor(vp.width); canvas.height = Math.floor(vp.height);
-      await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('canvas memory');
+      await page.render({ canvasContext: ctx, viewport: vp }).promise;
       const entry = { canvas, scale, vp1 };
       this.pageCache.set(pg, entry);
       // keep at most 3 pages in memory
@@ -621,6 +661,7 @@ export class Practice {
       return entry;
     })();
     this.pageCache.set(pg, { scale, pending });
+    pending.catch(() => { if (this.pageCache.get(pg)?.pending === pending) this.pageCache.delete(pg); });
     return pending;
   }
 
@@ -632,10 +673,17 @@ export class Practice {
     const xa = Math.min(...sysMeasures.map((x) => x.x0)) - 22;
     const xb = Math.max(...sysMeasures.map((x) => x.x1)) + 6;
     const scale = (W / (xb - xa)) * (this.zoom || 1);
-    if (this.shownKey === key && this.shownScale === scale) return;
+    if (this.shownKey === key && this.shownScale === scale && this.q('#pr-page canvas')?.width) return;
     this.shownKey = key; this.shownScale = scale;
-    const entry = await this.pageCanvas(m.pg, scale);
+    let entry;
+    try { entry = await this.pageCanvas(m.pg, scale); } catch (e) {
+      // out of canvas memory (iOS): drop every other page and try once more
+      console.warn('page render', e);
+      for (const [k, c] of this.pageCache) if (k !== m.pg && c.canvas) { c.canvas.width = c.canvas.height = 0; this.pageCache.delete(k); }
+      try { entry = await this.pageCanvas(m.pg, scale); } catch { this.shownKey = null; return; }
+    }
     if (this.shownKey !== key) return;
+    if (!entry.canvas.width) { this.pageCache.delete(m.pg); this.shownKey = null; return; }
     const page = this.q('#pr-page');
     const H = entry.vp1.height;
     if (page.firstChild !== entry.canvas) page.replaceChildren(entry.canvas, this.q('#pr-cursor') || this.makeCursor());
@@ -831,8 +879,88 @@ export class Practice {
     this.q('#pr-naming').textContent = this.opts.naming === 'angka' ? '1 2 3' : 'Do Re Mi';
   }
 
+  // ---------- fingering editor ----------
+  openEdit() {
+    if (this.playing) this.pause();
+    let i = this.sounding ? this.idx : this.idx + 1;
+    this.editIdx = Math.max(0, Math.min(this.violin.length - 1, i));
+    this.q('#pr-edit').hidden = false;
+    this.q('#pe-all').checked = false;
+    this.gotoNote(this.editIdx);
+  }
+  gotoNote(i) {
+    i = Math.max(0, Math.min(this.violin.length - 1, i));
+    this.editIdx = i;
+    const n = this.violin[i];
+    if (this.waiting) { this.waitIdx = i; this.beat = n.t; this.render(n.t, true); }
+    else this.seek(n.t, true);
+    this.renderEdit();
+  }
+  renderEdit() {
+    const n = this.violin[this.editIdx];
+    if (!n) return;
+    const nm = this.nameOf(n);
+    this.q('#pe-title').innerHTML = `${nm.letter} <small>not ${this.editIdx + 1} dari ${this.violin.length} · birama ${n.n}${n.custom ? ' · ✎ jarimu' : ''}</small>`;
+    const same = this.violin.filter((v) => v.m === n.m).length;
+    this.q('#pe-all-label').textContent = `Semua ${nm.letter} di lagu ini (${same}×)`;
+    const strs = this.q('#pe-str'); strs.replaceChildren();
+    STRINGS.forEach((st, si) => {
+      const semi = n.m - st.midi;
+      const ok = semi === 0 || (semi > 0 && [1, 2, 3, 4].some((f) => positionFor(this.key, si, semi, f)));
+      const b = document.createElement('button');
+      b.innerHTML = `${st.name}<small>${semi === 0 ? 'lepas' : ok ? '&nbsp;' : '—'}</small>`;
+      b.disabled = !ok; b.classList.toggle('on', n.s === si);
+      b.addEventListener('click', () => this.pickString(si));
+      strs.append(b);
+    });
+    const fs = this.q('#pe-fing'); fs.replaceChildren();
+    for (let f = 0; f <= 4; f++) {
+      const p = f === 0 ? (n.semi === 0 ? 0 : null) : (n.semi > 0 ? positionFor(this.key, n.s, n.semi, f) : null);
+      const b = document.createElement('button');
+      b.innerHTML = `${f === 0 ? '0' : f}<small>${f === 0 ? 'lepas' : p ? 'Pos. ' + ROMAN[p] : '—'}</small>`;
+      b.disabled = p == null; b.classList.toggle('on', n.f === f);
+      b.addEventListener('click', () => this.applyFingering(n.s, f));
+      fs.append(b);
+    }
+  }
+  pickString(si) {
+    const n = this.violin[this.editIdx];
+    const semi = n.m - STRINGS[si].midi;
+    if (semi === 0) return this.applyFingering(si, 0);
+    let best = null, bd = 99;
+    for (let f = 1; f <= 4; f++) {
+      const p = positionFor(this.key, si, semi, f);
+      if (p && Math.abs(p - n.p) < bd) { bd = Math.abs(p - n.p); best = f; }
+    }
+    if (best) this.applyFingering(si, best);
+  }
+  editTargets() {
+    const n = this.violin[this.editIdx];
+    return this.q('#pe-all').checked ? this.violin.map((v, i) => (v.m === n.m ? i : -1)).filter((i) => i >= 0) : [this.editIdx];
+  }
+  applyFingering(s, f) {
+    for (const i of this.editTargets()) {
+      const a = this.violin[i].auto;
+      if (a.s === s && a.f === f) delete this.fingering[i]; else this.fingering[i] = { s, f };
+    }
+    this.afterFingering();
+  }
+  afterFingering() {
+    this.violin = prepareViolin(this.lesson, this.fingering);
+    this.sheet.fingering = { ...this.fingering };
+    this.onSaveFingering?.(this.sheet.id, this.sheet.fingering);
+    this.render(this.beat, true);
+    this.renderEdit();
+  }
+
   bind() {
     const q = this.q;
+    q('#pr-editbtn').addEventListener('click', () => (q('#pr-edit').hidden ? this.openEdit() : (q('#pr-edit').hidden = true)));
+    q('#pe-done').addEventListener('click', () => { q('#pr-edit').hidden = true; });
+    q('#pe-prev').addEventListener('click', () => this.gotoNote(this.editIdx - 1));
+    q('#pe-next').addEventListener('click', () => this.gotoNote(this.editIdx + 1));
+    q('#pe-all').addEventListener('change', () => this.renderEdit());
+    q('#pe-reset').addEventListener('click', () => { for (const i of this.editTargets()) delete this.fingering[i]; this.afterFingering(); });
     q('#pr-close').addEventListener('click', () => this.close());
     q('#pr-play').addEventListener('click', () => this.toggle());
     q('#pr-restart').addEventListener('click', () => {

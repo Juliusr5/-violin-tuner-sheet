@@ -218,7 +218,7 @@
         <p class="small muted">Untuk mode <b>Latihan</b> (play/pause + posisi jari berjalan), upload juga file data latihan: <b>.alung.json</b> atau <b>MusicXML</b> (export dari MuseScore).</p>
       </div>
       <p class="small muted" id="storage-info"></p>
-      <p class="small muted" style="text-align:center">Alung Violin · versi 9</p>
+      <p class="small muted" style="text-align:center">Alung Violin · versi 10</p>
     </section>
   </main>
 
@@ -285,6 +285,21 @@
       <div class="pr-note" id="pr-note">–</div>
       <div class="pr-meta" id="pr-meta"></div>
       <div class="pr-next small muted" id="pr-next"></div>
+      <button class="pr-editbtn" id="pr-editbtn">✎ Ubah jari</button>
+    </div>
+    <div class="pr-edit" id="pr-edit" hidden>
+      <div class="pe-row pe-nav">
+        <button class="icon-btn" id="pe-prev" aria-label="Not sebelumnya">‹</button>
+        <div class="pe-title" id="pe-title"></div>
+        <button class="icon-btn" id="pe-next" aria-label="Not berikutnya">›</button>
+      </div>
+      <div class="pe-row"><span class="pe-lab">Senar</span><div class="pe-seg" id="pe-str"></div></div>
+      <div class="pe-row"><span class="pe-lab">Jari</span><div class="pe-seg" id="pe-fing"></div></div>
+      <label class="pe-all small"><input type="checkbox" id="pe-all"> <span id="pe-all-label">Semua not ini di lagu</span></label>
+      <div class="pe-row pe-actions">
+        <button class="btn" id="pe-reset">↺ Ikut partitur</button>
+        <button class="btn primary" id="pe-done">Selesai</button>
+      </div>
     </div>
     <svg class="pr-board" id="pr-board" aria-label="Papan jari"></svg>
     <div class="pr-wait" id="pr-wait" hidden>
