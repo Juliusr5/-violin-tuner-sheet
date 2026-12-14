@@ -745,9 +745,14 @@ export class Practice {
     if (!entry.canvas.width) { this.pageCache.delete(m.pg); this.shownKey = null; return; }
     const page = this.q('#pr-page');
     const H = entry.vp1.height;
-    if (page.firstChild !== entry.canvas) page.replaceChildren(entry.canvas, this.q('#pr-cursor') || this.makeCursor());
+    if (page.firstChild !== entry.canvas) {
+      page.replaceChildren(entry.canvas, this.buildOverlay(m.pg, entry), this.q('#pr-cursor') || this.makeCursor());
+    }
     entry.canvas.style.width = entry.vp1.width * scale + 'px';
     entry.canvas.style.height = H * scale + 'px';
+    const ov = this.q('#pr-overlay');
+    if (ov) { ov.style.width = entry.canvas.style.width; ov.style.height = entry.canvas.style.height; }
+    this.shownPg = m.pg; this.shownEntry = entry;
     this.pageScale = scale; this.pageH = H;
     const top = (H - (m.sy[1] + 48)) * scale;
     this.offX = xa * scale; this.offY = top;
@@ -755,6 +760,54 @@ export class Practice {
     // prefetch the next page
     const nextM = this.measures.find((x) => x.pg === m.pg + 1);
     if (nextM) setTimeout(() => this.pageCanvas(nextM.pg, scale), 400);
+  }
+
+  // Cover the fingerings / "Pos." printed in the PDF and write the app's own fingering instead
+  buildOverlay(pg, entry) {
+    const W = entry.vp1.width, H = entry.vp1.height;
+    const svg = el('svg', { id: 'pr-overlay', viewBox: `0 0 ${W} ${H}`, class: 'pr-overlay' });
+    const marks = this.lesson.marks;
+    if (!marks) return svg; // older lesson file: nothing known about the printed marks
+    const fm = marks.fing.filter((k) => k[0] === pg), pm = marks.pos.filter((k) => k[0] === pg);
+    for (const [, x0, y0, x1, y1] of [...fm, ...pm]) {
+      el('rect', { x: x0 - 0.8, y: H - y1 - 0.8, width: x1 - x0 + 1.6, height: y1 - y0 + 1.6, fill: '#fff' }, svg);
+    }
+    // pair each printed fingering with the nearest note of its own staff (one note per mark)
+    const owner = new Map();
+    for (const k of fm) {
+      const cx = (k[1] + k[3]) / 2;
+      let best = null, bd = 6;
+      for (const n of this.violin) {
+        if (n.pg !== pg || k[2] < n.st[0] - 30 || k[2] > n.st[1] + 45) continue;
+        const d = Math.abs(n.x - cx);
+        if (d < bd) { bd = d; best = n; }
+      }
+      if (best && !owner.has(best)) owner.set(best, k);
+    }
+    let prevP = null;
+    this.violin.forEach((n, i) => {
+      if (n.pg !== pg) { if (n.f !== 0) prevP = n.p; return; }
+      const top = Math.max(n.st[1], n.y + 3);
+      // put the number where the sheet had one for this note, else just above the staff / note
+      const orig = owner.get(n);
+      const fy = orig ? orig[2] + 1.2 : top + 4;
+      if (!n.cont) {
+        el('text', { x: n.x, y: H - fy, class: 'ov-f' + (n.custom ? ' mine' : ''), 'text-anchor': 'middle' }, svg).textContent = n.f;
+      }
+      if (n.f !== 0 && n.p !== prevP) {
+        const py = Math.max(fy + 19, top + 24);
+        el('text', { x: n.x - 5, y: H - py, class: 'ov-p' }, svg).textContent = 'Pos. ' + ROMAN[n.p];
+      }
+      if (n.f !== 0) prevP = n.p;
+    });
+    return svg;
+  }
+  refreshOverlay() {
+    const old = this.q('#pr-overlay');
+    if (!old || this.shownPg == null || !this.shownEntry) return;
+    const ov = this.buildOverlay(this.shownPg, this.shownEntry);
+    ov.style.width = old.style.width; ov.style.height = old.style.height;
+    old.replaceWith(ov);
   }
 
   makeCursor() {
@@ -1011,6 +1064,7 @@ export class Practice {
     this.onSaveFingering?.(this.sheet.id, this.sheet.fingering);
     this.render(this.beat, true);
     this.renderEdit();
+    this.refreshOverlay();
   }
 
   bind() {
@@ -1066,6 +1120,7 @@ export class Practice {
         this.opts.sheetfinger = !this.opts.sheetfinger;
         this.violin = prepareViolin(this.lesson, this.fingering, this.style());
         this.render(this.beat, true);
+        this.refreshOverlay();
         if (!this.q('#pr-edit').hidden) this.renderEdit();
         this.toast?.(this.opts.sheetfinger ? 'Jari sesuai partitur (banyak posisi 1)' : 'Jari posisi tinggi (jarang posisi 1)');
       } else if (k === 'wait') {

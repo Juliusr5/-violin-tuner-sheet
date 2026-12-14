@@ -426,7 +426,7 @@ async function importLesson(f, targetId) {
     const bytes = b64ToBytes(pdfB64);
     const name = lesson.title || f.name.replace(/\.(alung\.json|json|alung)$/i, '');
     const pdfFile = new File([bytes], name + '.pdf', { type: 'application/pdf' });
-    const existing = sheets.find((s) => s.name === name && !s.hasLesson);
+    const existing = sheets.find((s) => s.name === name); // re-import updates the lesson, keeps the sheet
     if (existing) { await lib.updateSheet(existing.id, { lesson }); return existing.id; }
     const t = await makeThumbnail(bytes.buffer);
     const sheet = await lib.addSheet(pdfFile, t?.url, { name, lesson });

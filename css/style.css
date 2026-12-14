@@ -303,3 +303,7 @@ input[type="search"] { margin-bottom: 12px; }
 .pe-actions { justify-content: flex-end; }
 .pr-edit .pe-all { flex-direction: row; justify-content: flex-start; text-align: left; margin: 0; }
 .pr-edit .pe-all input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--good); }
+.pr-overlay { position: absolute; left: 0; top: 0; pointer-events: none; }
+.pr-overlay .ov-f { font: 700 7px -apple-system, system-ui, sans-serif; fill: #0a7a43; }
+.pr-overlay .ov-f.mine { fill: #c2600f; }
+.pr-overlay .ov-p { font: italic 700 6.5px Georgia, serif; fill: #0a7a43; }
