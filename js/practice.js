@@ -70,7 +70,7 @@ export function prepareViolin(lesson, fingering = {}, style = 'high') {
 // clearly pays off: dynamic programming over (position, string, finger) per note, with costs
 // for staying in 1st position, shifting, string crossings and sliding one finger.
 export const FINGER_W = {
-  pos: [0, 3, 0, 0, 0.4, 0.9, 2, 3],   // staying in each position (1st only where it really helps)
+  pos: [0, 0, 0, 0, 0.4, 0.9, 2, 3],   // staying in each position (I–III equally fine, higher a bit harder)
   // the player prefers shifting to crossing strings: crossings are expensive, shifts cheap
   shiftBase: 1.0, shiftPer: 0.3,         // a shift, plus per position travelled
   fastShift: 2.5,                        // …more in the middle of quick notes
@@ -1162,7 +1162,7 @@ export class Practice {
         this.render(this.beat, true);
         this.refreshOverlay();
         if (!this.q('#pr-edit').hidden) this.renderEdit();
-        this.toast?.(this.opts.sheetfinger ? 'Jari sesuai partitur (banyak posisi 1)' : 'Jari posisi tinggi (jarang posisi 1)');
+        this.toast?.(this.opts.sheetfinger ? 'Jari sesuai partitur' : 'Jari Alung: minim pindah senar');
       } else if (k === 'wait') {
         this.opts.wait = !this.opts.wait;
         if (this.opts.wait) { this.pause(); this.startWait(); } else this.stopWait();
