@@ -44,23 +44,81 @@ export function positionFor(key, si, semi, f) {
 }
 
 // fingering: { [noteIndex]: { s, f } } — the player's own choices, laid over the sheet's
-export function prepareViolin(lesson, fingering = {}) {
+// style: 'high' (avoid 1st position, default) or 'sheet' (as printed in the score)
+export function prepareViolin(lesson, fingering = {}, style = 'high') {
   const key = KEYS[lesson.key] || KEYS.C;
   const notes = lesson.parts.violin;
-  if (!notes.length || !notes[0].auto) autoFinger(notes, key);
+  if (notes.length && !notes[0].auto) { autoFinger(notes, key); if (!highFinger(notes, key)) notes.forEach((n) => { n.high = n.auto; }); }
   let lastP = 1;
   notes.forEach((n, i) => {
     const o = fingering[i];
-    Object.assign(n, n.auto);
+    n.base = style === 'sheet' ? n.auto : n.high;
+    Object.assign(n, n.base);
     n.custom = false;
     if (o && STRINGS[o.s] && n.m - STRINGS[o.s].midi >= 0) {
       n.s = o.s; n.semi = n.m - STRINGS[o.s].midi; n.f = o.f;
       n.p = o.f === 0 ? lastP : (positionFor(key, o.s, n.semi, o.f) || n.p);
-      n.custom = true;
+      n.custom = o.s !== n.base.s || o.f !== n.base.f;
     }
     if (n.f !== 0) lastP = n.p;
   });
   return notes;
+}
+
+// Fingering that lives in the upper positions (II/III…) and uses 1st position only when it
+// clearly pays off: dynamic programming over (position, string, finger) per note, with costs
+// for staying in 1st position, shifting, string crossings and sliding one finger.
+const POS_COST = [0, 5, 0, 0, 0.4, 1.2, 2, 3];
+function highFinger(notes, key) {
+  const maps = [];
+  for (let p = 1; p <= 7; p++) maps[p] = STRINGS.map((st) => keyPositionMap(p, key, st));
+  const opts = notes.map((n) => {
+    const o = [];
+    STRINGS.forEach((st, si) => {
+      const semi = n.m - st.midi;
+      if (semi < 0 || semi > 26) return;
+      for (let p = 1; p <= 7; p++) {
+        if (semi === 0) { o.push({ s: si, f: 0, p, semi, c: 0.8 + POS_COST[p] * 0.5 }); continue; }
+        const mp = maps[p][si];
+        for (let f = 1; f <= 4; f++) {
+          const d = mp.fingers.get(semi) === f ? 0 : Math.abs(semi - mp.semis[f - 1]);
+          if (d <= 1) o.push({ s: si, f, p, semi, c: POS_COST[p] + d * 0.5 + (f === 4 ? 0.3 : 0) });
+        }
+      }
+    });
+    return o;
+  });
+  if (opts.some((o) => !o.length)) return false;
+  const cost = [], back = [];
+  opts.forEach((o, i) => {
+    const n = notes[i], prev = notes[i - 1];
+    cost[i] = []; back[i] = [];
+    o.forEach((b, bi) => {
+      if (i === 0) { cost[i][bi] = b.c; back[i][bi] = -1; return; }
+      const rest = n.t - (prev.t + prev.d) > 0.05;
+      let best = Infinity, arg = 0;
+      opts[i - 1].forEach((a, ai) => {
+        let t = cost[i - 1][ai] + b.c;
+        if (n.cont) { if (a.s !== b.s || a.f !== b.f || a.p !== b.p) t += 100; }
+        else {
+          if (a.p !== b.p) t += (2.5 + 0.4 * Math.abs(a.p - b.p)) * (rest ? 0.4 : 1) * (a.f === 0 || b.f === 0 ? 0.6 : 1);
+          const ds = Math.abs(a.s - b.s);
+          t += ds * 0.25 + (ds >= 2 ? 1.5 : 0);
+          if (a.f && a.f === b.f && a.s === b.s && a.semi !== b.semi && !rest) t += 1;
+        }
+        if (t < best) { best = t; arg = ai; }
+      });
+      cost[i][bi] = best; back[i][bi] = arg;
+    });
+  });
+  const last = opts.length - 1;
+  let k = cost[last].indexOf(Math.min(...cost[last]));
+  for (let i = last; i >= 0; i--) {
+    const c = opts[i][k];
+    notes[i].high = { s: c.s, semi: c.semi, f: c.f, p: c.p };
+    k = back[i][k];
+  }
+  return true;
 }
 
 function autoFinger(notes, key) {
@@ -279,9 +337,9 @@ export class Practice {
     this.lesson = lesson;
     this.key = KEYS[lesson.key] || KEYS.C;
     this.fingering = { ...(sheet.fingering || {}) };
-    this.violin = prepareViolin(lesson, this.fingering);
     this.q('#pr-edit').hidden = true;
     this.shownKey = null; this.shownScale = null; // the old page canvases are gone
+    this.violin = prepareViolin(lesson, this.fingering, this.style());
     this.measures = lesson.measures;
     this.parts = lesson.parts;
     this.endBeat = this.measures.length
@@ -290,6 +348,7 @@ export class Practice {
     const saved = JSON.parse(localStorage.getItem('alung-practice-' + sheet.id) || '{}');
     Object.assign(this.opts, saved.opts || {});
     this.opts.wait = false;
+    this.violin = prepareViolin(lesson, this.fingering, this.style());
     this.rate = saved.rate || 1;
     this.loopA = saved.loopA || 1;
     this.loopB = saved.loopB || Math.min(4, this.measures.length);
@@ -940,13 +999,14 @@ export class Practice {
   }
   applyFingering(s, f) {
     for (const i of this.editTargets()) {
-      const a = this.violin[i].auto;
+      const a = this.violin[i].base;
       if (a.s === s && a.f === f) delete this.fingering[i]; else this.fingering[i] = { s, f };
     }
     this.afterFingering();
   }
+  style() { return this.opts.sheetfinger ? 'sheet' : 'high'; }
   afterFingering() {
-    this.violin = prepareViolin(this.lesson, this.fingering);
+    this.violin = prepareViolin(this.lesson, this.fingering, this.style());
     this.sheet.fingering = { ...this.fingering };
     this.onSaveFingering?.(this.sheet.id, this.sheet.fingering);
     this.render(this.beat, true);
@@ -1002,6 +1062,12 @@ export class Practice {
           this.opts.loop = true;
           this.seekMeasure(this.loopA);
         } else this.opts.loop = false;
+      } else if (k === 'sheetfinger') {
+        this.opts.sheetfinger = !this.opts.sheetfinger;
+        this.violin = prepareViolin(this.lesson, this.fingering, this.style());
+        this.render(this.beat, true);
+        if (!this.q('#pr-edit').hidden) this.renderEdit();
+        this.toast?.(this.opts.sheetfinger ? 'Jari sesuai partitur (banyak posisi 1)' : 'Jari posisi tinggi (jarang posisi 1)');
       } else if (k === 'wait') {
         this.opts.wait = !this.opts.wait;
         if (this.opts.wait) { this.pause(); this.startWait(); } else this.stopWait();
