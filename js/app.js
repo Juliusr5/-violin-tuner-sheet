@@ -494,7 +494,7 @@ const practice = new Practice($('#practice'), {
   toast,
   getA4: () => settings.a4,
   onClose: () => { updateWakeLock(); refreshList(); },
-  onSaveFingering: (id, fingering) => lib.updateSheet(id, { fingering }).catch((e) => console.warn(e)),
+  onSaveFingering: (id, patch) => lib.updateSheet(id, patch).catch((e) => console.warn(e)),
 });
 async function openPractice(id) {
   const sheet = await lib.getSheet(id);

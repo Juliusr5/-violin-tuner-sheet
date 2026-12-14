@@ -319,3 +319,13 @@ input[type="search"] { margin-bottom: 12px; }
 .pr-presets { display: flex; gap: 6px; padding: 0 2px; }
 .pr-presets button { flex: 1; padding: 7px 0; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-weight: 700; font-size: .85rem; }
 .pr-presets button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
+.pe-sec { border-top: 1px dashed var(--line); padding-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.pe-sub { font-size: .8rem; color: var(--muted); }
+.pe-sub b { color: var(--text); }
+.pe-seg.pe-tight { flex-wrap: nowrap; gap: 4px; }
+.pe-seg.pe-tight button { min-width: 0; padding: 7px 0; font-size: .8rem; }
+.pr-loopbox .pe-lab { width: 62px; }
+.lp-num { width: 62px; padding: 7px 6px; border-radius: 10px; border: 1px solid var(--line); background: #1a1410; color: var(--text); font-weight: 700; text-align: center; font-size: 1rem; }
+.lp-here { padding: 6px 10px; font-size: .8rem; }
+.pr-loopbox.fixed .lp-ramp { display: none; }
+.pr-loopbox { order: 3; }

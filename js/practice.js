@@ -46,10 +46,17 @@ export function positionFor(key, si, semi, f) {
 // fingering: { [noteIndex]: { s, f } } — the player's own choices, laid over the sheet's
 // style: 'high' (avoid 1st position, default) or 'sheet' (as printed in the score)
 export { highFinger };
-export function prepareViolin(lesson, fingering = {}, style = 'high') {
+// cons: per-measure wishes { measures: { [n]: { p?, s? } } } — the whole fingering is re-optimised
+// around them, so the bars before and after adapt too
+export function prepareViolin(lesson, fingering = {}, style = 'high', cons = {}) {
   const key = KEYS[lesson.key] || KEYS.C;
   const notes = lesson.parts.violin;
-  if (notes.length && !notes[0].auto) { autoFinger(notes, key); if (!highFinger(notes, key)) notes.forEach((n) => { n.high = n.auto; }); }
+  if (notes.length && !notes[0].auto) autoFinger(notes, key);
+  const ck = JSON.stringify(cons);
+  if (notes.length && (!notes[0].high || lesson._consKey !== ck)) {
+    if (!highFinger(notes, key, FINGER_W, cons)) notes.forEach((n) => { n.high = n.auto; });
+    Object.defineProperty(lesson, '_consKey', { value: ck, writable: true, configurable: true, enumerable: false });
+  }
   let lastP = 1;
   notes.forEach((n, i) => {
     const o = fingering[i];
@@ -78,7 +85,9 @@ export const FINGER_W = {
   skip: 1.5,                             // jumping over a string
   slide1: 1.4, slide: 2,                 // same finger sliding to another note
 }
-function highFinger(notes, key, W = FINGER_W) {
+// cons: the player's wishes — { avoid: [string indexes], measures: { [n]: { p?, s? } } }.
+// A wish that a note cannot satisfy is ignored for that note.
+function highFinger(notes, key, W = FINGER_W, cons = {}) {
   const POS_COST = W.pos;
   // Violin fingering follows letter names: in position p, finger f plays the letter p+f−1 steps
   // above the open string, sharpened or flattened as the music says (E and E♯ are both "finger 1"
@@ -99,7 +108,12 @@ function highFinger(notes, key, W = FINGER_W) {
         o.push({ s: si, f, p, semi, c: POS_COST[p] + (sp.chroma ? 0.15 : 0) + (f === 4 ? 0.3 : 0) });
       }
     });
-    return o;
+    const want = cons.measures?.[n.n];
+    let keep = o;
+    if (cons.avoid?.length) { const k = keep.filter((c) => !cons.avoid.includes(c.s)); if (k.length) keep = k; }
+    if (want?.s != null) { const k = keep.filter((c) => c.s === want.s); if (k.length) keep = k; }
+    if (want?.p != null) { const k = keep.filter((c) => c.p === want.p || (c.f === 0 && keep.some((x) => x.p === want.p))); if (k.length) keep = k; }
+    return keep;
   });
   if (opts.some((o) => !o.length)) return false;
   const cost = [], back = [];
@@ -398,9 +412,10 @@ export class Practice {
     this.lesson = lesson;
     this.key = KEYS[lesson.key] || KEYS.C;
     this.fingering = { ...(sheet.fingering || {}) };
+    this.measureFingering = { ...(sheet.measureFingering || {}) };
     this.q('#pr-edit').hidden = true;
     this.shownKey = null; this.shownScale = null; // the old page canvases are gone
-    this.violin = prepareViolin(lesson, this.fingering, this.style());
+    this.violin = prepareViolin(lesson, this.fingering, this.style(), this.cons());
     this.measures = lesson.measures;
     this.parts = lesson.parts;
     this.endBeat = this.measures.length
@@ -409,10 +424,12 @@ export class Practice {
     const saved = JSON.parse(localStorage.getItem('alung-practice-' + sheet.id) || '{}');
     Object.assign(this.opts, saved.opts || {});
     this.opts.wait = false;
-    this.violin = prepareViolin(lesson, this.fingering, this.style());
+    this.violin = prepareViolin(lesson, this.fingering, this.style(), this.cons());
     this.rate = saved.rate || 1;
     this.loopA = saved.loopA || 1;
     this.loopB = saved.loopB || Math.min(4, this.measures.length);
+    this.loopCfg = saved.loopCfg || null;
+    this.q('#pr-loopbox').hidden = true;
     this.beat = this.measures[Math.max(0, (saved.measure || 1) - 1)]?.t || 0;
     this.idx = -1;
 
@@ -458,7 +475,7 @@ export class Practice {
     if (!this.sheet) return;
     const { wait, ...opts } = this.opts;
     localStorage.setItem('alung-practice-' + this.sheet.id, JSON.stringify({
-      opts, rate: this.rate, loopA: this.loopA, loopB: this.loopB, measure: this.measureAt(this.beat).n,
+      opts, rate: this.rate, loopA: this.loopA, loopB: this.loopB, loopCfg: this.loopCfg, measure: this.measureAt(this.beat).n,
     }));
   }
 
@@ -545,7 +562,7 @@ export class Practice {
   toggle() { this.playing || this.waiting ? (this.waiting ? this.stopWait() : this.pause()) : this.play(); }
 
   timeOf(beat) { return this.t0 + (beat - this.b0) * this.spb; }
-  beatNow() { return this.b0 + (getAudioContext().currentTime - this.t0) / this.spb; }
+  beatNow() { return this.b0 + Math.max(0, getAudioContext().currentTime - this.t0) / this.spb; }
 
   schedule() {
     const ac = getAudioContext();
@@ -600,7 +617,7 @@ export class Practice {
       return;
     }
     const count = this.q('#pr-count');
-    if (ac.currentTime < this.t0) {
+    if (ac.currentTime < this.t0 && this.countBeats) {
       const left = Math.min(this.countBeats, Math.ceil((this.t0 - ac.currentTime) / this.countSpb));
       count.hidden = false; count.textContent = left;
       return;
@@ -617,6 +634,8 @@ export class Practice {
         const a = this.measures[this.loopA - 1];
         this.pause();
         this.beat = a ? a.t : 0;
+        this.nextRound();
+        this.skipCount = true; // straight into the next round, no 4-3-2-1
         this.play();
         return;
       }
@@ -1056,13 +1075,69 @@ export class Practice {
 
   syncChips() {
     this.root.querySelectorAll('[data-opt]').forEach((c) => c.classList.toggle('on', !!this.opts[c.dataset.opt]));
-    this.q('#pr-loop-label').textContent = this.opts.loop ? `Ulang ${this.loopA}–${this.loopB}` : 'Ulang';
+    const arrow = this.loopCfg?.mode === 'up' ? ' ↗' : this.loopCfg?.mode === 'down' ? ' ↘' : '';
+    this.q('#pr-loop-label').textContent = this.opts.loop ? `🔁 ${this.loopA}–${this.loopB}${arrow}` : '🔁 Ulang';
     this.q('#pr-naming').textContent = this.opts.naming === 'angka' ? '1 2 3' : 'Do Re Mi';
+  }
+
+  // ---------- loop practice (tempo fixed, rising or falling each round; nothing is listened to) ----------
+  openLoop() {
+    const q = this.q, T = this.lesson.tempo;
+    const cfg = this.loopCfg || { mode: 'fixed', start: Math.round(T * 0.6), end: T, step: 4 };
+    const cur = this.measureAt(this.beat).n;
+    q('#lp-a').value = this.opts.loop ? this.loopA : cur;
+    q('#lp-b').value = this.opts.loop ? this.loopB : Math.min(this.measures.length, cur + 3);
+    q('#lp-start').value = cfg.start; q('#lp-end').value = cfg.end; q('#lp-step').value = cfg.step;
+    this.lpMode = cfg.mode;
+    this.syncLoopBox();
+    q('#pr-edit').hidden = true;
+    q('#pr-loopbox').hidden = false;
+  }
+  syncLoopBox() {
+    const q = this.q, T = this.lesson.tempo;
+    q('#pr-loopbox').classList.toggle('fixed', this.lpMode === 'fixed');
+    this.root.querySelectorAll('#lp-mode button').forEach((b) => b.classList.toggle('on', b.dataset.mode === this.lpMode));
+    const a = +q('#lp-a').value, b = +q('#lp-b').value;
+    const st = +q('#lp-start').value, en = +q('#lp-end').value, step = Math.max(1, +q('#lp-step').value || 1);
+    let info;
+    if (this.lpMode === 'fixed') info = `Birama ${a}–${b} diulang terus di ♩ = ${this.bpm} (ubah dengan − / + di bawah).`;
+    else {
+      const rounds = Math.ceil(Math.abs(en - st) / step) + 1;
+      info = `Putaran 1 di ♩ = ${st}, lalu ${this.lpMode === 'up' ? 'naik' : 'turun'} ${step} tiap putaran sampai ♩ = ${en} (±${rounds} putaran), lalu tetap di situ. Tempo asli ${T}.`;
+    }
+    q('#lp-info').textContent = info;
+  }
+  startLoop() {
+    const q = this.q, T = this.lesson.tempo, M = this.measures.length;
+    const lo = Math.ceil(T * 0.3), hi = Math.floor(T * 1.5), clampB = (x) => Math.max(lo, Math.min(hi, Math.round(x) || T));
+    let a = Math.max(1, Math.min(M, +q('#lp-a').value || 1)), b = Math.max(1, Math.min(M, +q('#lp-b').value || a));
+    if (b < a) [a, b] = [b, a];
+    const cfg = { mode: this.lpMode, start: clampB(+q('#lp-start').value), end: clampB(+q('#lp-end').value), step: Math.max(1, Math.round(+q('#lp-step').value) || 4) };
+    if (cfg.mode === 'up' && cfg.end < cfg.start) [cfg.start, cfg.end] = [cfg.end, cfg.start];
+    if (cfg.mode === 'down' && cfg.end > cfg.start) [cfg.start, cfg.end] = [cfg.end, cfg.start];
+    this.loopA = a; this.loopB = b; this.loopCfg = cfg; this.opts.loop = true; this.round = 1;
+    if (this.playing) this.pause();
+    if (cfg.mode !== 'fixed') { this.rate = cfg.start / T; this.updateTempo(); }
+    q('#pr-loopbox').hidden = true;
+    this.syncChips(); this.saveState();
+    this.seekMeasure(a);
+    if (!this.waiting) this.play();
+    if (cfg.mode !== 'fixed') this.toast(`Putaran 1 · ♩ = ${cfg.start}`);
+  }
+  nextRound() {
+    const cfg = this.loopCfg;
+    this.round = (this.round || 1) + 1;
+    if (!cfg || cfg.mode === 'fixed') return;
+    const T = this.lesson.tempo, bpm = this.bpm;
+    const next = cfg.mode === 'up' ? Math.min(cfg.end, bpm + cfg.step) : Math.max(cfg.end, bpm - cfg.step);
+    this.rate = next / T; this.updateTempo(); this.saveState();
+    this.toast(next === cfg.end && bpm === cfg.end ? `Putaran ${this.round} · ♩ = ${next}` : `Putaran ${this.round} · ♩ = ${next}${next === cfg.end ? ' (target)' : ''}`);
   }
 
   // ---------- fingering editor ----------
   openEdit() {
     if (this.playing) this.pause();
+    this.q('#pr-loopbox').hidden = true;
     let i = this.sounding ? this.idx : this.idx + 1;
     this.editIdx = Math.max(0, Math.min(this.violin.length - 1, i));
     this.q('#pr-edit').hidden = false;
@@ -1082,6 +1157,7 @@ export class Practice {
     if (!n) return;
     const nm = this.nameOf(n);
     this.q('#pe-title').innerHTML = `${nm.letter} <small>not ${this.editIdx + 1} dari ${this.violin.length} · birama ${n.n}${n.custom ? ' · ✎ jarimu' : ''}</small>`;
+    this.renderMeasureWish(n);
     const same = this.violin.filter((v) => v.m === n.m).length;
     this.q('#pe-all-label').textContent = `Semua ${nm.letter} di lagu ini (${same}×)`;
     const strs = this.q('#pe-str'); strs.replaceChildren();
@@ -1103,6 +1179,27 @@ export class Practice {
       b.addEventListener('click', () => this.applyFingering(n.s, f));
       fs.append(b);
     }
+  }
+  renderMeasureWish(n) {
+    const w = this.measureFingering[n.n] || {};
+    this.q('#pe-mtitle').innerHTML = `Seluruh <b>birama ${n.n}</b> — jari lain ikut menyesuaikan${w.p || w.s != null ? ' · <b>✎ pilihanmu</b>' : ''}`;
+    const mk = (box, items, cur, set) => {
+      box.replaceChildren();
+      for (const [val, label] of items) {
+        const b = document.createElement('button');
+        b.textContent = label; b.classList.toggle('on', cur === val);
+        b.addEventListener('click', () => set(val));
+        box.append(b);
+      }
+    };
+    const setWish = (k, val) => {
+      const cur = { ...(this.measureFingering[n.n] || {}) };
+      if (val == null) delete cur[k]; else cur[k] = val;
+      if (cur.p == null && cur.s == null) delete this.measureFingering[n.n]; else this.measureFingering[n.n] = cur;
+      this.afterFingering();
+    };
+    mk(this.q('#pe-mpos'), [[null, 'Auto'], ...[1, 2, 3, 4, 5, 6, 7].map((p) => [p, ROMAN[p]])], w.p ?? null, (v) => setWish('p', v));
+    mk(this.q('#pe-mstr'), [[null, 'Auto'], ...STRINGS.map((st, si) => [si, st.name])], w.s ?? null, (v) => setWish('s', v));
   }
   pickString(si) {
     const n = this.violin[this.editIdx];
@@ -1127,10 +1224,12 @@ export class Practice {
     this.afterFingering();
   }
   style() { return this.opts.sheetfinger ? 'sheet' : 'high'; }
+  cons() { return { measures: this.measureFingering || {} }; }
   afterFingering() {
-    this.violin = prepareViolin(this.lesson, this.fingering, this.style());
+    this.violin = prepareViolin(this.lesson, this.fingering, this.style(), this.cons());
     this.sheet.fingering = { ...this.fingering };
-    this.onSaveFingering?.(this.sheet.id, this.sheet.fingering);
+    this.sheet.measureFingering = { ...this.measureFingering };
+    this.onSaveFingering?.(this.sheet.id, { fingering: this.sheet.fingering, measureFingering: this.sheet.measureFingering });
     this.render(this.beat, true);
     this.renderEdit();
     this.refreshOverlay();
@@ -1138,6 +1237,17 @@ export class Practice {
 
   bind() {
     const q = this.q;
+    q('#lp-go').addEventListener('click', () => this.startLoop());
+    q('#lp-off').addEventListener('click', () => { this.opts.loop = false; q('#pr-loopbox').hidden = true; this.syncChips(); this.saveState(); });
+    q('#lp-here').addEventListener('click', () => { const n = this.measureAt(this.beat).n; q('#lp-a').value = n; q('#lp-b').value = Math.min(this.measures.length, n + 3); this.syncLoopBox(); });
+    this.root.querySelectorAll('#lp-mode button').forEach((b) => b.addEventListener('click', () => {
+      this.lpMode = b.dataset.mode;
+      const T = this.lesson.tempo;
+      if (this.lpMode === 'up') { q('#lp-start').value = Math.round(T * 0.6); q('#lp-end').value = T; }
+      if (this.lpMode === 'down') { q('#lp-start').value = T; q('#lp-end').value = Math.round(T * 0.6); }
+      this.syncLoopBox();
+    }));
+    for (const id of ['#lp-a', '#lp-b', '#lp-start', '#lp-end', '#lp-step']) q(id).addEventListener('input', () => this.syncLoopBox());
     q('#pr-editbtn').addEventListener('click', () => (q('#pr-edit').hidden ? this.openEdit() : (q('#pr-edit').hidden = true)));
     q('#pe-done').addEventListener('click', () => { q('#pr-edit').hidden = true; });
     q('#pe-prev').addEventListener('click', () => this.gotoNote(this.editIdx - 1));
@@ -1192,19 +1302,11 @@ export class Practice {
     this.root.querySelectorAll('[data-opt]').forEach((chip) => chip.addEventListener('click', () => {
       const k = chip.dataset.opt;
       if (k === 'loop') {
-        if (!this.opts.loop) {
-          const cur = this.measureAt(this.beat).n;
-          const v = prompt('Ulangi birama (contoh: 12-15):', `${cur}-${Math.min(this.measures.length, cur + 3)}`);
-          const mm = v && v.match(/(\d+)\s*[-–sampai ]+\s*(\d+)/);
-          if (!mm) return;
-          this.loopA = Math.max(1, Math.min(+mm[1], +mm[2]));
-          this.loopB = Math.min(this.measures.length, Math.max(+mm[1], +mm[2]));
-          this.opts.loop = true;
-          this.seekMeasure(this.loopA);
-        } else this.opts.loop = false;
+        if (this.q('#pr-loopbox').hidden) this.openLoop(); else this.q('#pr-loopbox').hidden = true;
+        return;
       } else if (k === 'sheetfinger') {
         this.opts.sheetfinger = !this.opts.sheetfinger;
-        this.violin = prepareViolin(this.lesson, this.fingering, this.style());
+        this.violin = prepareViolin(this.lesson, this.fingering, this.style(), this.cons());
         this.render(this.beat, true);
         this.refreshOverlay();
         if (!this.q('#pr-edit').hidden) this.renderEdit();
