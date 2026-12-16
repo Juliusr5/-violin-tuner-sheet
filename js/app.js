@@ -346,7 +346,7 @@ async function refreshList() {
 // The player types the password once; it stays on this device so later fixes install by themselves.
 // open: no password (our own material, safe to publish) — installed by itself
 const LOCKED = [
-  { name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 2 },
+  { name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 3 },
   { name: 'Warm-up Kirameki', url: 'vendor/lessons/warmup-kirameki.alung.json', v: 1, open: true },
 ];
 const lockedState = () => { try { return JSON.parse(localStorage.getItem('alung-locked') || '{}'); } catch { return {}; } };
@@ -505,7 +505,15 @@ async function importLesson(f, targetId) {
     const name = lesson.title || f.name.replace(/\.(alung\.json|json|alung)$/i, '');
     const pdfFile = new File([bytes], name + '.pdf', { type: 'application/pdf' });
     const existing = sheets.find((s) => s.name === name); // re-import updates the lesson, keeps the sheet
-    if (existing) { await lib.updateSheet(existing.id, { lesson }); return existing.id; }
+    if (existing) {
+      const patch = { lesson };
+      // the lesson asks to start over with its own fingering (once per resetFingering id)
+      if (lesson.resetFingering && existing.resetId !== lesson.resetFingering) {
+        Object.assign(patch, { fingering: {}, measureFingering: {}, resetId: lesson.resetFingering });
+      }
+      await lib.updateSheet(existing.id, patch);
+      return existing.id;
+    }
     const t = await makeThumbnail(bytes.buffer);
     const sheet = await lib.addSheet(pdfFile, t?.url, { name, lesson });
     if (t?.pages) await lib.updateSheet(sheet.id, { pages: t.pages });

@@ -872,13 +872,19 @@ export class Practice {
     const svg = el('svg', { id: 'pr-overlay', viewBox: `0 0 ${W} ${H}`, class: 'pr-overlay' });
     const marks = this.lesson.marks;
     if (!marks) return svg; // older lesson file: nothing known about the printed marks
-    const fm = marks.fing.filter((k) => k[0] === pg), pm = marks.pos.filter((k) => k[0] === pg);
+    // playing the printed fingering: leave the print alone, only re-mark the notes whose
+    // finger differs from it (notes changed in the music, or the player's own edits)
+    const asPrinted = this.style() === 'sheet';
+    const differs = (n) => n.custom || (n.pf != null && n.pf !== n.f);
+    let fm = marks.fing.filter((k) => k[0] === pg), pm = marks.pos.filter((k) => k[0] === pg);
+    if (asPrinted) pm = [];
     // a fingering digit's box is a full em (≈11 pt) but the ink is only ≈6 pt tall: cover just
     // the ink, or the bow mark sitting right above it gets cut
-    for (const [, x0, y0, x1, y1] of fm) {
+    const cover = ([, x0, y0, x1, y1]) => {
       const top = Math.min(y1, y0 + 6.1);
       el('rect', { x: x0 - 0.5, y: H - top, width: x1 - x0 + 1, height: top - y0 + 0.6, fill: '#fff' }, svg);
-    }
+    };
+    if (!asPrinted) fm.forEach(cover);
     for (const [, x0, y0, x1, y1] of pm) {
       el('rect', { x: x0 - 0.8, y: H - y1 - 0.8, width: x1 - x0 + 1.6, height: y1 - y0 + 1.6, fill: '#fff' }, svg);
     }
@@ -893,6 +899,16 @@ export class Practice {
         if (d < bd) { bd = d; best = n; }
       }
       if (best && !owner.has(best)) owner.set(best, k);
+    }
+    if (asPrinted) {
+      for (const n of this.violin) {
+        if (n.pg !== pg || n.cont || !differs(n)) continue;
+        const orig = owner.get(n);
+        if (orig) cover(orig);
+        const fy = orig ? orig[2] + 1.2 : Math.max(n.st[1], n.y + 3) + 4;
+        el('text', { x: n.x, y: H - fy, class: 'ov-f mine', 'text-anchor': 'middle' }, svg).textContent = n.f;
+      }
+      return svg;
     }
     let prevP = null;
     this.violin.forEach((n, i) => {
