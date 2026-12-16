@@ -80,9 +80,9 @@ export function prepareViolin(lesson, fingering = {}, style = 'high', cons = {})
 export const FINGER_W = {
   pos: [0, 0, 0, 0, 0.2, 0.4, 1, 1.5], // staying in each position (I–IV equally fine, higher a bit harder)
   // the player prefers shifting to crossing strings: crossings are expensive, shifts cheap
-  shiftBase: 1.5, shiftPer: 0.6,         // a shift, plus per position travelled
-  fastShift: 2.5,                        // …more in the middle of quick notes
-  cross: [30, 30, 25, 5],                // per string crossed, by interval: same note, ½, 1 (never), wider
+  shiftBase: 2.5, shiftPer: 0.3,         // a shift, plus per position travelled
+  fastShift: 10,                         // …more in the middle of quick notes
+  cross: [30, 30, 25, 10],               // per string crossed, by interval: same note, ½, 1 (never), wider
   skip: 1.5,                             // jumping over a string
   slide1: 1.4, slide: 2,                 // same finger sliding to another note
 }
