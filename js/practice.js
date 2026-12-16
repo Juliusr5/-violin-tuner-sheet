@@ -425,7 +425,7 @@ export class Practice {
     this.q('#pr-edit').hidden = true;
     this.shownKey = null; this.shownScale = null; // the old page canvases are gone
     this.violin = prepareViolin(lesson, this.fingering, this.style(), this.cons());
-    this.measures = lesson.measures;
+    this.measures = lesson.measures; this._fullSpan = null;
     this.parts = lesson.parts;
     this.endBeat = this.measures.length
       ? this.measures[this.measures.length - 1].t + this.measures[this.measures.length - 1].beats
@@ -814,6 +814,17 @@ export class Practice {
     return pending;
   }
 
+  fullSpan() { // width of the widest line of music in the piece
+    if (this._fullSpan) return this._fullSpan;
+    const by = new Map();
+    for (const x of this.measures) {
+      const r = by.get(x.sys) || [Infinity, -Infinity];
+      by.set(x.sys, [Math.min(r[0], x.x0), Math.max(r[1], x.x1)]);
+    }
+    this._fullSpan = Math.max(...[...by.values()].map(([a, b]) => b - a + 28));
+    return this._fullSpan;
+  }
+
   async showSystem(m) {
     const key = m.pg + ':' + m.sys;
     const wrap = this.q('#pr-pagewrap');
@@ -821,7 +832,10 @@ export class Practice {
     const sysMeasures = this.measures.filter((x) => x.sys === m.sys);
     const xa = Math.min(...sysMeasures.map((x) => x.x0)) - 22;
     const xb = Math.max(...sysMeasures.map((x) => x.x1)) + 6;
-    const scale = (W / (xb - xa)) * (this.zoom || 1);
+    // a short line (e.g. the last bar of an exercise) keeps the size of a full line, and on a
+    // wide screen the music does not blow up: at most ~2.2 px per point
+    const span = Math.max(xb - xa, this.fullSpan());
+    const scale = Math.min(W / span, 2.2) * (this.zoom || 1);
     if (this.shownKey === key && this.shownScale === scale && this.q('#pr-page canvas')?.width) return;
     this.shownKey = key; this.shownScale = scale;
     let entry;
@@ -845,7 +859,7 @@ export class Practice {
     this.shownPg = m.pg; this.shownEntry = entry;
     this.pageScale = scale; this.pageH = H;
     const top = (H - (m.sy[1] + 48)) * scale;
-    this.offX = xa * scale; this.offY = top;
+    this.offX = xa * scale - Math.max(0, (W - span * scale) / 2); this.offY = top;
     page.style.transform = `translate(${-this.offX}px, ${-this.offY}px)`;
     // prefetch the next page
     const nextM = this.measures.find((x) => x.pg === m.pg + 1);
