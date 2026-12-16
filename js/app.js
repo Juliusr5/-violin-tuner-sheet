@@ -333,6 +333,7 @@ async function refreshList() {
     sheets = [];
   }
   renderList();
+  updateLocked();
   const est = await lib.storageEstimate();
   const total = sheets.reduce((a, s) => a + s.size, 0);
   $('#storage-info').textContent = sheets.length
@@ -340,12 +341,76 @@ async function refreshList() {
     : '';
 }
 
+// ---------- built-in sheets, locked with a password ----------
+// The repo is public, so the score ships encrypted (AES-GCM, key from the password via PBKDF2).
+// The player types the password once; it stays on this device so later fixes install by themselves.
+const LOCKED = [{ name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 1 }];
+const lockedState = () => { try { return JSON.parse(localStorage.getItem('alung-locked') || '{}'); } catch { return {}; } };
+async function unlockBundle(entry, pw) {
+  const res = await fetch(`${entry.url}?v=${entry.v}`);
+  if (!res.ok) throw new Error('file tidak bisa diunduh (cek internet)');
+  const buf = new Uint8Array(await res.arrayBuffer());
+  if (String.fromCharCode(...buf.slice(0, 4)) !== 'ALK1') throw new Error('file rusak');
+  const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw.normalize('NFKC').trim().toLowerCase()), 'PBKDF2', false, ['deriveKey']);
+  const key = await crypto.subtle.deriveKey({ name: 'PBKDF2', salt: buf.slice(4, 20), iterations: 310000, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  let plain;
+  try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: buf.slice(20, 32) }, key, buf.slice(32)); }
+  catch { const e = new Error('Kata sandi salah'); e.badPassword = true; throw e; }
+  await importLesson(new File([plain], entry.name + '.alung.json', { type: 'application/json' }), null);
+  const st = lockedState(); st[entry.name] = { pw, v: entry.v };
+  localStorage.setItem('alung-locked', JSON.stringify(st));
+}
+async function openLocked(entry) {
+  const saved = lockedState()[entry.name];
+  const pw = saved?.pw || prompt(`🔒 ${entry.name}\nMasukkan kata sandi:`);
+  if (!pw) return;
+  toast('Membuka ' + entry.name + '…');
+  try { await unlockBundle(entry, pw); toast(entry.name + ' siap 🎓'); }
+  catch (err) {
+    if (err.badPassword && saved) { const st = lockedState(); delete st[entry.name]; localStorage.setItem('alung-locked', JSON.stringify(st)); }
+    toast(err.message || String(err), 4000);
+  }
+  refreshList();
+}
+let lockedChecked = false;
+async function updateLocked() { // a newer version of an unlocked sheet → install it quietly
+  if (lockedChecked) return;
+  lockedChecked = true;
+  const st = lockedState();
+  for (const e of LOCKED) {
+    const saved = st[e.name];
+    if (saved && saved.v < e.v && sheets.some((s) => s.name === e.name)) {
+      try { await unlockBundle(e, saved.pw); toast(e.name + ' diperbarui'); refreshList(); } catch (err) { console.warn(err); }
+    }
+  }
+}
+
 function renderList() {
   const q = $('#sheet-search').value.trim().toLowerCase();
   const list = $('#sheet-list');
   const shown = sheets.filter((s) => s.name.toLowerCase().includes(q));
   list.innerHTML = '';
-  $('#sheet-empty').hidden = sheets.length > 0;
+  const ls = lockedState();
+  const locked = LOCKED.filter((e) => (!sheets.some((s) => s.name === e.name) || !ls[e.name]) && e.name.toLowerCase().includes(q));
+  $('#sheet-empty').hidden = sheets.length > 0 || locked.length > 0;
+  for (const e of locked) {
+    const li = document.createElement('li');
+    li.className = 'sheet-item locked';
+    const thumb = document.createElement('div');
+    thumb.className = 'sheet-thumb'; thumb.textContent = '🔒';
+    const main = document.createElement('button');
+    main.className = 'sheet-main';
+    const name = document.createElement('div'); name.className = 'sheet-name'; name.textContent = e.name;
+    const meta = document.createElement('div'); meta.className = 'sheet-meta';
+    const have = sheets.some((s) => s.name === e.name);
+    if (have) name.textContent = e.name + ' — versi terbaru';
+    meta.textContent = ls[e.name] ? 'Ketuk untuk memasang lagi' : have ? 'Ketuk dan masukkan kata sandi untuk memperbarui' : 'Terkunci · ketuk dan masukkan kata sandi';
+    main.append(name, meta);
+    main.addEventListener('click', () => openLocked(e));
+    thumb.addEventListener('click', () => openLocked(e));
+    li.append(thumb, main);
+    list.appendChild(li);
+  }
   $('#sheet-search').hidden = sheets.length < 4;
   for (const s of shown) {
     const li = document.createElement('li');

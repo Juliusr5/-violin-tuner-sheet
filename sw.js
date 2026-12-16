@@ -1,5 +1,5 @@
 // Offline cache for Alung Violin. Bump VERSION when files change.
-const VERSION = 'alung-violin-v24';
+const VERSION = 'alung-violin-v25';
 const CORE = [
   './', 'index.html', 'manifest.webmanifest', 'css/style.css',
   'js/app.js', 'js/audio.js', 'js/practice.js', 'js/musicxml.js', 'js/tuner.js', 'js/metronome.js', 'js/fingerboard.js', 'js/library.js', 'js/viewer.js',

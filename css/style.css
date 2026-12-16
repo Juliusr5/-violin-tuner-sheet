@@ -137,6 +137,8 @@ input[type="range"] { width: 100%; accent-color: var(--accent); height: 32px; }
 input[type="search"] { margin-bottom: 12px; }
 .sheet-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
 .sheet-item { display: flex; align-items: center; gap: 12px; background: var(--surface); border-radius: var(--radius); padding: 10px 10px 10px 12px; }
+.sheet-item.locked { border: 1px dashed var(--accent); }
+.sheet-item.locked .sheet-thumb { display: flex; align-items: center; justify-content: center; font-size: 1.6rem; }
 .sheet-thumb { width: 48px; height: 62px; border-radius: 6px; background: #f4ece4 center/cover no-repeat; flex: none; display: flex; align-items: center; justify-content: center; color: #8a7a6c; font-size: 1.3rem; }
 .sheet-main { flex: 1; min-width: 0; text-align: left; background: none; border: 0; padding: 4px 0; }
 .sheet-name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
