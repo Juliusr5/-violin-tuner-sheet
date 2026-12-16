@@ -408,7 +408,7 @@ export class Practice {
     this.synth = new Synth();
     this.q = (s) => root.querySelector(s);
     this.playing = false;
-    this.opts = { violin: true, piano: true, vocal: false, click: false, countin: true, wait: false, loop: false, naming: 'rel' };
+    this.opts = { violin: true, piano: true, vocal: false, click: false, countin: false, wait: false, loop: false, naming: 'rel' };
     this.rate = 1;
     this.bind();
   }
@@ -531,8 +531,7 @@ export class Practice {
     const m = this.measureAt(this.beat);
     if (this.beat - m.t < 0.05) this.beat = m.t;
     this.playing = true;
-    // count-in: a fixed quick countdown (0.5 s per tick, ~2 s), independent of the practice tempo
-    const countBeats = this.opts.countin === false || this.skipCount ? 0 : (Math.round(m.beats) || 4);
+    const countBeats = 0; // no count-in: playback starts right away
     this.skipCount = false;
     this.countBeats = countBeats;
     this.countSpb = 0.5;
