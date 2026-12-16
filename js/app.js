@@ -344,7 +344,7 @@ async function refreshList() {
 // ---------- built-in sheets, locked with a password ----------
 // The repo is public, so the score ships encrypted (AES-GCM, key from the password via PBKDF2).
 // The player types the password once; it stays on this device so later fixes install by themselves.
-const LOCKED = [{ name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 1 }];
+const LOCKED = [{ name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 2 }];
 const lockedState = () => { try { return JSON.parse(localStorage.getItem('alung-locked') || '{}'); } catch { return {}; } };
 async function unlockBundle(entry, pw) {
   const res = await fetch(`${entry.url}?v=${entry.v}`);
