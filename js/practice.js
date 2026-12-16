@@ -1234,7 +1234,8 @@ export class Practice {
     }
     this.afterFingering();
   }
-  style() { return 'high'; } // one fingering: the most comfortable one
+  // one fingering, the most comfortable one; exercise books print exactly what to play
+  style() { return this.lesson?.fingering === 'sheet' ? 'sheet' : 'high'; }
   cons() { return { measures: this.measureFingering || {} }; }
   afterFingering() {
     this.violin = prepareViolin(this.lesson, this.fingering, this.style(), this.cons());

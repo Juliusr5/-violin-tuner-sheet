@@ -344,11 +344,21 @@ async function refreshList() {
 // ---------- built-in sheets, locked with a password ----------
 // The repo is public, so the score ships encrypted (AES-GCM, key from the password via PBKDF2).
 // The player types the password once; it stays on this device so later fixes install by themselves.
-const LOCKED = [{ name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 2 }];
+// open: no password (our own material, safe to publish) — installed by itself
+const LOCKED = [
+  { name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 2 },
+  { name: 'Warm-up Kirameki', url: 'vendor/lessons/warmup-kirameki.alung.json', v: 1, open: true },
+];
 const lockedState = () => { try { return JSON.parse(localStorage.getItem('alung-locked') || '{}'); } catch { return {}; } };
 async function unlockBundle(entry, pw) {
   const res = await fetch(`${entry.url}?v=${entry.v}`);
   if (!res.ok) throw new Error('file tidak bisa diunduh (cek internet)');
+  if (entry.open) {
+    await importLesson(new File([await res.blob()], entry.name + '.alung.json', { type: 'application/json' }), null);
+    const st = lockedState(); st[entry.name] = { v: entry.v };
+    localStorage.setItem('alung-locked', JSON.stringify(st));
+    return;
+  }
   const buf = new Uint8Array(await res.arrayBuffer());
   if (String.fromCharCode(...buf.slice(0, 4)) !== 'ALK1') throw new Error('file rusak');
   const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(pw.normalize('NFKC').trim().toLowerCase()), 'PBKDF2', false, ['deriveKey']);
@@ -362,8 +372,8 @@ async function unlockBundle(entry, pw) {
 }
 async function openLocked(entry) {
   const saved = lockedState()[entry.name];
-  const pw = saved?.pw || prompt(`🔒 ${entry.name}\nMasukkan kata sandi:`);
-  if (!pw) return;
+  const pw = entry.open ? '' : saved?.pw || prompt(`🔒 ${entry.name}\nMasukkan kata sandi:`);
+  if (!pw && !entry.open) return;
   toast('Membuka ' + entry.name + '…');
   try { await unlockBundle(entry, pw); toast(entry.name + ' siap 🎓'); }
   catch (err) {
@@ -379,7 +389,10 @@ async function updateLocked() { // a newer version of an unlocked sheet → inst
   const st = lockedState();
   for (const e of LOCKED) {
     const saved = st[e.name];
-    if (saved && saved.v < e.v && sheets.some((s) => s.name === e.name)) {
+    const have = sheets.some((s) => s.name === e.name);
+    if (e.open && !saved && !have) { // first time: install it
+      try { await unlockBundle(e, ''); toast(e.name + ' ditambahkan 🎓'); refreshList(); } catch (err) { console.warn(err); }
+    } else if (saved && saved.v < e.v && have) {
       try { await unlockBundle(e, saved.pw); toast(e.name + ' diperbarui'); refreshList(); } catch (err) { console.warn(err); }
     }
   }
@@ -391,13 +404,13 @@ function renderList() {
   const shown = sheets.filter((s) => s.name.toLowerCase().includes(q));
   list.innerHTML = '';
   const ls = lockedState();
-  const locked = LOCKED.filter((e) => (!sheets.some((s) => s.name === e.name) || !ls[e.name]) && e.name.toLowerCase().includes(q));
+  const locked = LOCKED.filter((e) => (!sheets.some((s) => s.name === e.name) || (!ls[e.name] && !e.open)) && (!e.open || ls[e.name]) && e.name.toLowerCase().includes(q));
   $('#sheet-empty').hidden = sheets.length > 0 || locked.length > 0;
   for (const e of locked) {
     const li = document.createElement('li');
     li.className = 'sheet-item locked';
     const thumb = document.createElement('div');
-    thumb.className = 'sheet-thumb'; thumb.textContent = '🔒';
+    thumb.className = 'sheet-thumb'; thumb.textContent = e.open ? '🎼' : '🔒';
     const main = document.createElement('button');
     main.className = 'sheet-main';
     const name = document.createElement('div'); name.className = 'sheet-name'; name.textContent = e.name;
