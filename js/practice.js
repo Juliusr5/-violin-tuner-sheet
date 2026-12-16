@@ -78,11 +78,11 @@ export function prepareViolin(lesson, fingering = {}, style = 'high', cons = {})
 // clearly pays off: dynamic programming over (position, string, finger) per note, with costs
 // for staying in 1st position, shifting, string crossings and sliding one finger.
 export const FINGER_W = {
-  pos: [0, 0, 0, 0, 0.4, 0.9, 2, 3],   // staying in each position (I–III equally fine, higher a bit harder)
+  pos: [0, 0, 0, 0, 0.2, 0.4, 1, 1.5], // staying in each position (I–IV equally fine, higher a bit harder)
   // the player prefers shifting to crossing strings: crossings are expensive, shifts cheap
-  shiftBase: 1.0, shiftPer: 0.3,         // a shift, plus per position travelled
+  shiftBase: 1.5, shiftPer: 0.6,         // a shift, plus per position travelled
   fastShift: 2.5,                        // …more in the middle of quick notes
-  cross: [30, 30, 25, 4],                // per string crossed, by interval: same note, ½, 1 (never), wider
+  cross: [30, 30, 25, 5],                // per string crossed, by interval: same note, ½, 1 (never), wider
   skip: 1.5,                             // jumping over a string
   slide1: 1.4, slide: 2,                 // same finger sliding to another note
 }
@@ -433,8 +433,7 @@ export class Practice {
     const saved = JSON.parse(localStorage.getItem('alung-practice-' + sheet.id) || '{}');
     Object.assign(this.opts, saved.opts || {});
     this.opts.wait = false;
-    if (this.opts.sheetfinger) this.opts.fstyle = 'sheet';
-    delete this.opts.sheetfinger;
+    delete this.opts.sheetfinger; delete this.opts.fstyle;
     this.violin = prepareViolin(lesson, this.fingering, this.style(), this.cons());
     this.rate = saved.rate || 1;
     this.loopA = saved.loopA || 1;
@@ -1236,7 +1235,7 @@ export class Practice {
     }
     this.afterFingering();
   }
-  style() { return ['high', 'min', 'sheet'].includes(this.opts.fstyle) ? this.opts.fstyle : 'high'; }
+  style() { return 'high'; } // one fingering: the most comfortable one
   cons() { return { measures: this.measureFingering || {} }; }
   afterFingering() {
     this.violin = prepareViolin(this.lesson, this.fingering, this.style(), this.cons());
