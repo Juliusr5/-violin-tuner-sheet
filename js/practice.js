@@ -44,7 +44,7 @@ export function positionFor(key, si, semi, f) {
 }
 
 // fingering: { [noteIndex]: { s, f } } — the player's own choices, laid over the sheet's
-// style: 'high' (avoid 1st position, default) or 'sheet' (as printed in the score)
+// style: 'high' (balanced, default), 'min' (fewest string crossings) or 'sheet' (as printed)
 export { highFinger };
 // cons: per-measure wishes { measures: { [n]: { p?, s? } } } — the whole fingering is re-optimised
 // around them, so the bars before and after adapt too
@@ -52,9 +52,10 @@ export function prepareViolin(lesson, fingering = {}, style = 'high', cons = {})
   const key = KEYS[lesson.key] || KEYS.C;
   const notes = lesson.parts.violin;
   if (notes.length && !notes[0].auto) autoFinger(notes, key);
-  const ck = JSON.stringify(cons);
+  const W = style === 'min' ? FINGER_W_MIN : FINGER_W;
+  const ck = (style === 'min' ? 'min' : 'high') + JSON.stringify(cons);
   if (notes.length && (!notes[0].high || lesson._consKey !== ck)) {
-    if (!highFinger(notes, key, FINGER_W, cons)) notes.forEach((n) => { n.high = n.auto; });
+    if (!highFinger(notes, key, W, cons)) notes.forEach((n) => { n.high = n.auto; });
     Object.defineProperty(lesson, '_consKey', { value: ck, writable: true, configurable: true, enumerable: false });
   }
   let lastP = 1;
@@ -85,6 +86,14 @@ export const FINGER_W = {
   skip: 1.5,                             // jumping over a string
   slide1: 1.4, slide: 2,                 // same finger sliding to another note
 }
+// fewest string crossings: crossings cost even more, high positions are free
+const FSTYLE_LABEL = { high: '🖐 Jari: Seimbang', min: '🖐 Jari: Minim senar', sheet: '🖐 Jari: Partitur' };
+const FSTYLE_TOAST = {
+  high: 'Jari Seimbang — saran Alung: posisi nyaman, tanpa pindah senar ½/1 nada',
+  min: 'Jari Minim senar — pindah senar paling sedikit, lebih banyak posisi tinggi',
+  sheet: 'Jari sesuai partitur asli',
+};
+export const FINGER_W_MIN = { ...FINGER_W, cross: [60, 60, 50, 40], pos: [0, 0, 0, 0, 0, 0, 0.5, 1] };
 // cons: the player's wishes — { avoid: [string indexes], measures: { [n]: { p?, s? } } }.
 // A wish that a note cannot satisfy is ignored for that note.
 function highFinger(notes, key, W = FINGER_W, cons = {}) {
@@ -424,6 +433,8 @@ export class Practice {
     const saved = JSON.parse(localStorage.getItem('alung-practice-' + sheet.id) || '{}');
     Object.assign(this.opts, saved.opts || {});
     this.opts.wait = false;
+    if (this.opts.sheetfinger) this.opts.fstyle = 'sheet';
+    delete this.opts.sheetfinger;
     this.violin = prepareViolin(lesson, this.fingering, this.style(), this.cons());
     this.rate = saved.rate || 1;
     this.loopA = saved.loopA || 1;
@@ -1075,6 +1086,8 @@ export class Practice {
 
   syncChips() {
     this.root.querySelectorAll('[data-opt]').forEach((c) => c.classList.toggle('on', !!this.opts[c.dataset.opt]));
+    const fs = this.q('[data-opt="sheetfinger"]');
+    if (fs) { fs.textContent = FSTYLE_LABEL[this.style()]; fs.classList.toggle('on', this.style() !== 'high'); }
     const arrow = this.loopCfg?.mode === 'up' ? ' ↗' : this.loopCfg?.mode === 'down' ? ' ↘' : '';
     this.q('#pr-loop-label').textContent = this.opts.loop ? `🔁 ${this.loopA}–${this.loopB}${arrow}` : '🔁 Ulang';
     this.q('#pr-naming').textContent = this.opts.naming === 'angka' ? '1 2 3' : 'Do Re Mi';
@@ -1223,7 +1236,7 @@ export class Practice {
     }
     this.afterFingering();
   }
-  style() { return this.opts.sheetfinger ? 'sheet' : 'high'; }
+  style() { return ['high', 'min', 'sheet'].includes(this.opts.fstyle) ? this.opts.fstyle : 'high'; }
   cons() { return { measures: this.measureFingering || {} }; }
   afterFingering() {
     this.violin = prepareViolin(this.lesson, this.fingering, this.style(), this.cons());
@@ -1305,12 +1318,14 @@ export class Practice {
         if (this.q('#pr-loopbox').hidden) this.openLoop(); else this.q('#pr-loopbox').hidden = true;
         return;
       } else if (k === 'sheetfinger') {
-        this.opts.sheetfinger = !this.opts.sheetfinger;
+        const order = ['high', 'min', 'sheet'];
+        this.opts.fstyle = order[(order.indexOf(this.style()) + 1) % 3];
         this.violin = prepareViolin(this.lesson, this.fingering, this.style(), this.cons());
         this.render(this.beat, true);
         this.refreshOverlay();
         if (!this.q('#pr-edit').hidden) this.renderEdit();
-        this.toast?.(this.opts.sheetfinger ? 'Jari sesuai partitur' : 'Jari Alung: minim pindah senar');
+        this.toast?.(FSTYLE_TOAST[this.style()]);
+        this.syncChips(); this.saveState();
       } else if (k === 'wait') {
         this.opts.wait = !this.opts.wait;
         if (this.opts.wait) { this.pause(); this.startWait(); } else this.stopWait();
