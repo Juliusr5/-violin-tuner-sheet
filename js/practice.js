@@ -901,6 +901,27 @@ export class Practice {
       if (best && !owner.has(best)) owner.set(best, k);
     }
     if (asPrinted) {
+      // a changed note that moves the hand: say where it goes (and where it goes back to)
+      const printedPos = marks.pos.filter((k) => k[0] === pg);
+      const labelled = new Set();
+      let prev = null;
+      for (const n of this.violin) {
+        if (n.f === 0 || n.cont) continue;
+        if (n.pg === pg && !labelled.has(n)) {
+          // a printed "Pos." over a changed note: replace it
+          const k = differs(n) && printedPos.find((k) => Math.abs(k[1] - n.x) < 20 && k[2] > n.st[1] - 2 && k[2] < n.st[1] + 45);
+          if (k) {
+            el('rect', { x: k[1] - 0.8, y: H - k[4] - 0.8, width: k[3] - k[1] + 1.6, height: k[4] - k[2] + 1.6, fill: '#fff' }, svg);
+            el('text', { x: k[1], y: H - k[2], class: 'ov-p mine' }, svg).textContent = 'Pos. ' + ROMAN[n.p];
+            labelled.add(n);
+          } else if (prev && n.p !== prev.p && (differs(n) || differs(prev))) {
+            const py = Math.min(n.st[0], n.y - 4) - 9;
+            el('text', { x: n.x - 5, y: H - py, class: 'ov-p mine' }, svg).textContent = 'Pos. ' + ROMAN[n.p];
+            labelled.add(n);
+          }
+        }
+        prev = n;
+      }
       for (const n of this.violin) {
         if (n.pg !== pg || n.cont || !differs(n)) continue;
         const orig = owner.get(n);

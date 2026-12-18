@@ -314,6 +314,7 @@ input[type="search"] { margin-bottom: 12px; }
 .pr-overlay .ov-f { font: 700 8px -apple-system, system-ui, sans-serif; fill: #0a7a43; }
 .pr-overlay .ov-f.mine { fill: #c2600f; }
 .pr-overlay .ov-p { font: italic 700 6.5px Georgia, serif; fill: #0a7a43; }
+.pr-overlay .ov-p.mine { fill: #c2600f; }
 
 .pr-tempo { justify-content: center; }
 .pr-bpmbtn { flex: 1; max-width: 220px; padding: 8px 12px; border-radius: 14px; border: 1px solid var(--line); background: #1a1410; color: var(--text); font-size: 1.15rem; }
