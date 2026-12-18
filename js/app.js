@@ -346,7 +346,7 @@ async function refreshList() {
 // The player types the password once; it stays on this device so later fixes install by themselves.
 // open: no password (our own material, safe to publish) — installed by itself
 const LOCKED = [
-  { name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 6 },
+  { name: 'Kirameki', url: 'vendor/locked/kirameki.enc', v: 7 },
   { name: 'Warm-up Kirameki', url: 'vendor/lessons/warmup-kirameki.alung.json', v: 1, open: true },
 ];
 const lockedState = () => { try { return JSON.parse(localStorage.getItem('alung-locked') || '{}'); } catch { return {}; } };
